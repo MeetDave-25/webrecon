@@ -313,7 +313,7 @@ async function runDeep(target, args) {
     target, analyzedAt: new Date().toISOString(), mode: 'deep', origin,
     finalUrl: crawlRes.pages[0] ? crawlRes.pages[0].url : target,
     robots: { present: robots.present, rules: robots.rules, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
-    crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped, delayMs: crawlRes.delayMs },
+    crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped, delayMs: crawlRes.delayMs, truncated: crawlRes.truncated, timedOut: crawlRes.timedOut, queued: crawlRes.queued },
     tech, versionRisks: assessVersions(tech),
     metadata: primary.metadata || null, favicon, netintel, blueprint, rawHeaders: primary.headers || {},
     assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },

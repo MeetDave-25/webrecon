@@ -153,9 +153,15 @@ from your phone or laptop with no terminal:
 
 API: `GET /api/scan?url=<site>&deep=1&format=html`
 
-Hosted-safety notes: the API **refuses internal/private hosts** (SSRF guard),
-caps the deep crawl to ~12 pages to fit the function timeout, and **omits the
-`--check-exposure` probe** (that stays CLI-only). Still fully passive.
+The hosted UI **crawls the whole site by default** (tick *Quick scan* for a
+single page). It walks up to ~40 pages within a ~35s time budget and aggregates
+tech, endpoints, source maps, design tokens and security across every page; big
+sites return everything gathered so far (flagged as partial) instead of timing
+out. For an uncapped crawl of a large site, use the CLI
+(`node index.js <url> --deep --max-pages 500`).
+
+Hosted-safety notes: the API **refuses internal/private hosts** (SSRF guard) and
+**omits the `--check-exposure` probe** (that stays CLI-only). Still fully passive.
 
 The SSRF guard runs on **every hop and every sub-resource**, not just the first
 URL: redirects, scripts, CSS, favicons, source maps and well-known files are all

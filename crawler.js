@@ -44,16 +44,19 @@ function titleOf(html) {
  * @param {number} [opts.maxPages=50]
  * @param {number} [opts.maxDepth=3]
  * @param {number} [opts.delayMs]
+ * @param {number} [opts.maxMillis]  overall time budget; crawl returns what it has when hit
  * @param {(msg:string)=>void} [opts.onProgress]
  */
 async function crawl(opts) {
   const {
     startUrl, seed = [], rules = { disallow: [], allow: [], crawlDelay: null },
-    maxPages = 50, maxDepth = 3, onProgress = () => {},
+    maxPages = 50, maxDepth = 3, maxMillis = 0, onProgress = () => {},
   } = opts;
   const origin = new URL(startUrl).origin;
   const delayMs = opts.delayMs != null ? opts.delayMs
     : (rules.crawlDelay ? Math.min(rules.crawlDelay * 1000, 5000) : 150);
+  const deadline = maxMillis ? Date.now() + maxMillis : Infinity;
+  let timedOut = false;
 
   const queue = [{ url: new URL(startUrl).href, depth: 0 }];
   for (const s of seed) {
@@ -65,6 +68,7 @@ async function crawl(opts) {
   const skipped = [];
 
   while (queue.length && pages.length < maxPages) {
+    if (Date.now() >= deadline) { timedOut = true; break; }
     const { url, depth } = queue.shift();
     if (seen.has(url)) continue;
     seen.add(url);
@@ -103,7 +107,10 @@ async function crawl(opts) {
     }
   }
 
-  return { origin, pages, skipped, visited: seen.size, delayMs };
+  // If we stopped on the time budget (or page cap) with links still queued,
+  // report it so callers/UI can say the crawl was partial.
+  const remaining = queue.filter((q) => !seen.has(q.url)).length;
+  return { origin, pages, skipped, visited: seen.size, delayMs, timedOut, truncated: timedOut || remaining > 0, queued: remaining };
 }
 
 module.exports = { crawl, extractLinks, sameOrigin, titleOf };

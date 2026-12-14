@@ -29,9 +29,13 @@ const { extractDesignTokens } = require('../blueprint');
 const { toHtml } = require('../report');
 const { renderGraphHtml } = require('../graph');
 
-const DEEP_MAX_PAGES = 12;
-const DEEP_MAX_DEPTH = 2;
-const JS_CAP = 15;
+// Whole-site crawl, bounded so it returns within the serverless timeout (60s).
+// The time budget means big sites return everything gathered so far instead of
+// erroring out; small/medium sites get crawled in full.
+const DEEP_MAX_PAGES = 40;
+const DEEP_MAX_DEPTH = 5;
+const DEEP_MAX_MILLIS = 35000;
+const JS_CAP = 20;
 
 // ----------------------------------------------------------------- SSRF guard
 function ipIsPrivate(ip) {
@@ -144,7 +148,7 @@ async function runDeep(u, opts = {}) {
   const robots = await loadRobots(origin);
   const sitemapUrls = robots.parsed.sitemaps.length ? await loadSitemaps(robots.parsed.sitemaps, 200) : [];
   const seed = sitemapUrls.filter((s) => sameOrigin(s, origin)).slice(0, DEEP_MAX_PAGES);
-  const crawlRes = await crawl({ startUrl: u.href, seed, rules: robots.rules, maxPages: DEEP_MAX_PAGES, maxDepth: DEEP_MAX_DEPTH, delayMs: 0 });
+  const crawlRes = await crawl({ startUrl: u.href, seed, rules: robots.rules, maxPages: DEEP_MAX_PAGES, maxDepth: DEEP_MAX_DEPTH, delayMs: 0, maxMillis: DEEP_MAX_MILLIS });
 
   const htmlPages = crawlRes.pages.filter((p) => p.html);
   const techMap = new Map();
@@ -187,7 +191,7 @@ async function runDeep(u, opts = {}) {
     target: u.href, analyzedAt: new Date().toISOString(), mode: 'deep', origin,
     finalUrl: crawlRes.pages[0] ? crawlRes.pages[0].url : u.href,
     robots: { present: robots.present, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
-    crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped },
+    crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped, truncated: crawlRes.truncated, timedOut: crawlRes.timedOut, queued: crawlRes.queued },
     tech, versionRisks: assessVersions(tech),
     metadata: primary.metadata || null, favicon, netintel, blueprint, rawHeaders: primary.headers || {},
     assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },

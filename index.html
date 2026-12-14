@@ -58,11 +58,12 @@ th{color:#93c5fd}
     <form id="f">
       <input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off"
              placeholder="example.com" required>
-      <button id="go" type="submit">Analyze</button>
+      <button id="go" type="submit">Scan whole site</button>
       <div class="row" style="flex-basis:100%">
-        <label class="chk"><input type="checkbox" id="deep"> Deep crawl <span class="muted">(whole site, capped ~12 pages — slower)</span></label>
+        <label class="chk"><input type="checkbox" id="quick"> Quick scan <span class="muted">(this one page only — faster)</span></label>
         <label class="chk"><input type="checkbox" id="subs"> Subdomains <span class="muted">(crt.sh)</span></label>
       </div>
+      <div class="muted" style="flex-basis:100%;font-size:12px">By default it crawls the whole site (up to ~40 pages, within ~45s) and aggregates tech, endpoints, source maps, design tokens and security across every page.</div>
     </form>
   </div>
 
@@ -92,7 +93,7 @@ function render(r){
   LAST=r;
   const out=$('#out'); const L=[];
   const hasSubs = r.netintel && r.netintel.certTransparency && r.netintel.certTransparency.available;
-  const base = '/api/scan?url='+encodeURIComponent(r.target)+(r.mode==='deep'?'&deep=1':'')+(hasSubs?'&subs=1':'');
+  const base = '/api/scan?url='+encodeURIComponent(r.target)+(r.mode==='deep'?'&deep=1':'&quick=1')+(hasSubs?'&subs=1':'');
   const api = base+'&format=html';
   const graphApi = base+'&format=graph';
   L.push(`<div class="card"><div class="gradeline">
@@ -173,7 +174,9 @@ function render(r){
     if(r.sourcemaps.maps.length) L.push('<ul>'+r.sourcemaps.maps.map(m=>`<li>${m.accessible?'✅':'❌'} <code>${esc(m.js)}</code></li>`).join('')+'</ul>');
   }
 
-  if(r.crawl){ L.push(`<h2>Pages (${r.crawl.pages.length})</h2><table><tr><th>#</th><th>Status</th><th>Grade</th><th>Title</th></tr>`+
+  if(r.crawl){ L.push(`<h2>Pages crawled (${r.crawl.pages.length})</h2>`);
+    if(r.crawl.truncated){ L.push(`<p class="muted">⏱️ Big site — stopped at ${r.crawl.pages.length} pages${r.crawl.queued?` with ${r.crawl.queued}+ more links queued`:''}. Results below aggregate every page scanned. For a full crawl of a large site, run the CLI (<code>node index.js ${esc(new URL(r.target).hostname)} --deep --max-pages 500</code>).</p>`); }
+    L.push(`<table><tr><th>#</th><th>Status</th><th>Grade</th><th>Title</th></tr>`+
     r.crawl.pages.map((p,i)=>`<tr><td>${i+1}</td><td>${p.status}</td><td style="color:${gColor(p.grade)}"><b>${p.grade||'-'}</b></td><td>${esc(p.title||'')}<br><span class="muted">${esc(p.url)}</span></td></tr>`).join('')+'</table>'); }
 
   // findings
@@ -190,9 +193,9 @@ function render(r){
 $('#f').addEventListener('submit', async (e)=>{
   e.preventDefault();
   const url=$('#url').value.trim(); if(!url) return;
-  const deep=$('#deep').checked; const subs=$('#subs').checked;
+  const deep=!$('#quick').checked; const subs=$('#subs').checked;
   $('#go').disabled=true; $('#out').innerHTML='';
-  $('#status').innerHTML=`<div class="card"><span class="spinner"></span>${deep?'Crawling & analyzing…':'Analyzing…'} <span class="muted">(${deep||subs?'can take up to ~30s':'a few seconds'})</span></div>`;
+  $('#status').innerHTML=`<div class="card"><span class="spinner"></span>${deep?'Crawling the whole site & analyzing every page…':'Analyzing this page…'} <span class="muted">(${deep?'up to ~45s for large sites':'a few seconds'})</span></div>`;
   try{
     const res=await fetch('/api/scan?url='+encodeURIComponent(url)+(deep?'&deep=1':'')+(subs?'&subs=1':''));
     const data=await res.json();
@@ -205,7 +208,7 @@ $('#f').addEventListener('submit', async (e)=>{
 
 // Prefill from ?url= for shareable links.
 const q=new URLSearchParams(location.search);
-if(q.get('url')){ $('#url').value=q.get('url'); if(q.get('deep')) $('#deep').checked=true; if(q.get('subs')) $('#subs').checked=true; $('#f').requestSubmit(); }
+if(q.get('url')){ $('#url').value=q.get('url'); if(q.get('quick')||q.get('deep')==='0') $('#quick').checked=true; if(q.get('subs')) $('#subs').checked=true; $('#f').requestSubmit(); }
 </script>
 </body>
 </html>

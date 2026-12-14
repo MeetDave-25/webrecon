@@ -125,6 +125,9 @@ async function testDeep() {
   const r = JSON.parse(fs.readFileSync(path.join(out, 'report.json'), 'utf8'));
 
   const urls = r.crawl.pages.map((p) => p.url);
+  ok(r.crawl.pages.length >= 3, `scans the whole site in one go (${r.crawl.pages.length} pages, not just one)`);
+  ok('truncated' in r.crawl && 'timedOut' in r.crawl && 'queued' in r.crawl, 'reports crawl-completeness flags');
+  ok(r.crawl.truncated === false, 'a small site is crawled in full (not truncated)');
   ok(urls.some((u) => u.endsWith('/about')), 'crawls linked page /about');
   ok(urls.some((u) => u.endsWith('/team')), 'crawls depth-2 page /team');
   ok(urls.some((u) => u.endsWith('/contact')), 'includes sitemap URL /contact');
@@ -157,10 +160,32 @@ async function testDeep() {
   srv.close();
 }
 
+async function testCrawlBudget() {
+  console.log('\n== crawl: whole-site + time budget ==');
+  const { crawl } = require('./crawler');
+  const q = (p) => `<html><head><title>${p}</title></head><body><a href="/a">a</a><a href="/b">b</a><a href="/c">c</a><a href="/d">d</a></body></html>`;
+  const srv = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(q(req.url)); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}/`;
+
+  const full = await crawl({ startUrl: base, maxPages: 50, maxDepth: 5, delayMs: 0 });
+  ok(full.pages.length >= 5, `crawls many linked pages in one call (${full.pages.length})`);
+  ok(full.truncated === false, 'small site completes without truncation');
+
+  const capped = await crawl({ startUrl: base, maxPages: 3, maxDepth: 5, delayMs: 0 });
+  ok(capped.pages.length === 3 && capped.truncated && capped.queued > 0, 'page cap marks the crawl truncated with links still queued');
+
+  const timed = await crawl({ startUrl: base, maxPages: 50, maxDepth: 5, delayMs: 25, maxMillis: 40 });
+  ok(timed.timedOut && timed.pages.length < full.pages.length, 'time budget stops the crawl and returns what it has');
+
+  srv.close();
+}
+
 (async () => {
   await testSingle();
   testUnits();
   await testDeep();
+  await testCrawlBudget();
   console.log(`\n${failed === 0 ? 'ALL PASSED' : failed + ' FAILED'}`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
