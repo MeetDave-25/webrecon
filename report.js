@@ -26,6 +26,23 @@ function toMarkdown(r) {
   if (r.crawl) L.push(`- **Pages crawled:** ${r.crawl.pages.length} (visited ${r.crawl.visited})`);
   L.push(`- **Security grade:** ${r.security.grade} (${r.security.score}/100)`);
 
+  if (r.intel) {
+    const iq = r.intel;
+    L.push(`\n## 🧠 Recon Intelligence — Exposure Index ${iq.exposureIndex}/100 (${iq.grade})`);
+    L.push(`_${iq.summary}_`);
+    if (iq.architecture) L.push(`\n**Architecture (inferred, ${Math.round((iq.architecture.confidence || 0) * 100)}% conf):** ${iq.architecture.summary}`);
+    if (iq.reconstructability) L.push(`\n**Reconstructability:** ${iq.reconstructability.score}/100 — ${iq.reconstructability.verdict}${iq.reconstructability.basis.length ? ' (' + iq.reconstructability.basis.join('; ') + ')' : ''}`);
+    if (iq.insights.length) {
+      L.push(`\n### Weakest links (ranked)`);
+      iq.insights.forEach((i, n) => {
+        L.push(`${n + 1}. **[${i.severity} · ${Math.round(i.confidence * 100)}%] ${i.title}**`);
+        L.push(`   - ${i.impact}`);
+        if (i.evidence && i.evidence.length) L.push(`   - _evidence:_ ${i.evidence.join(' · ')}`);
+        L.push(`   - _do:_ ${i.recommendation}`);
+      });
+    }
+  }
+
   L.push(`\n## Technology`);
   if (!r.tech.length) L.push('_No signatures matched._');
   const byCat = {};
@@ -249,6 +266,29 @@ function toHtml(r) {
     Object.entries(r.rawHeaders).map(([k, v]) => `<tr><th>${esc(k)}</th><td><code>${esc(Array.isArray(v) ? v.join(', ') : v)}</code></td></tr>`).join('')
   }</table></section>` : '';
 
+  const intelBlock = r.intel ? (() => {
+    const iq = r.intel;
+    const sevCol = (s) => ({ critical: '#b91c1c', high: '#dc2626', medium: '#d97706', low: '#2563eb', info: '#6b7280' }[s] || '#6b7280');
+    const insights = iq.insights.map((i, n) => `<div class="finding" style="border-left-color:${sevCol(i.severity)}">
+      <div><span class="badge" style="background:${sevCol(i.severity)}">${esc(i.severity)} · ${Math.round(i.confidence * 100)}%</span> <b>#${n + 1} ${esc(i.title)}</b></div>
+      <div class="muted">${esc(i.impact)}</div>
+      ${i.evidence && i.evidence.length ? `<div style="margin-top:4px">${i.evidence.map((e) => `<code>${esc(e)}</code>`).join('')}</div>` : ''}
+      <div class="fix">do: ${esc(i.recommendation)}</div></div>`).join('');
+    const rc = iq.reconstructability;
+    return `<section><h2>🧠 Recon Intelligence</h2>
+      <div class="gradeline" style="margin:4px 0 10px">
+        <span class="gbox" style="background:${gradeColor(iq.grade)}">${iq.exposureIndex}</span>
+        <div><div style="font-size:16px;font-weight:700">Exposure Index ${iq.exposureIndex}/100 · grade ${iq.grade}</div>
+        <div class="muted">${esc(iq.summary)}</div></div>
+      </div>
+      <table>
+        ${iq.architecture ? `<tr><th>Architecture</th><td>${esc(iq.architecture.summary)} <span class="muted">(${Math.round((iq.architecture.confidence || 0) * 100)}% conf)</span></td></tr>` : ''}
+        ${rc ? `<tr><th>Reconstructability</th><td><b>${rc.score}/100</b> — ${esc(rc.verdict)}${rc.basis.length ? `<div class="muted">${esc(rc.basis.join(' · '))}</div>` : ''}</td></tr>` : ''}
+      </table>
+      ${insights ? `<h4 style="margin-top:14px">Weakest links (ranked by impact × confidence)</h4>${insights}` : '<p class="muted">No correlated risks stood out.</p>'}
+    </section>`;
+  })() : '';
+
   const smBlock = r.sourcemaps ? `<section><h2>Source maps</h2>
     <p>${r.sourcemaps.maps.length} map(s); <b>${r.sourcemaps.sourcesFound}</b> original source file(s) recovered${r.sourcemaps.outDir ? ` → <code>${esc(r.sourcemaps.outDir)}</code>` : ''}.</p>
     <ul>${r.sourcemaps.maps.map((m) => `<li>${m.accessible ? '✅' : '❌'} <code>${esc(m.js)}</code> → <code>${esc(m.mapUrl)}</code>${m.withContent != null ? ` (${m.withContent}/${m.sources})` : ''}</li>`).join('')}</ul></section>` : '';
@@ -292,6 +332,7 @@ a{color:#93c5fd}
     <span>Security posture <b>${r.security.score}/100</b>${r.crawl ? ` · ${r.crawl.pages.length} pages` : ''}</span></div>
 </div></header>
 <div class="wrap">
+  ${intelBlock}
   <section><h2>Technology</h2><div class="grid">${techCards || '<p class="muted">No signatures matched.</p>'}</div></section>
   ${riskBlock}
   ${faviconBlock}

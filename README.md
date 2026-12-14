@@ -14,6 +14,23 @@ node index.js https://example.com --deep --out ./report   # full site report
 
 ## What it finds
 
+**🧠 Recon Intelligence (the reasoning layer)** — the part that sets webrecon
+apart. Every other feature *gathers* facts; this one *thinks* about them. It
+correlates individually-mild signals into higher-order conclusions the way an
+analyst does — then ranks them by **impact × confidence** and explains each with
+an **evidence chain** and a fix. It does **no extra requests and no attacks** —
+pure inference over what was already gathered, so it's deterministic and
+testable. It produces:
+- an **Exposure Index (0–100)** and grade — one number for the whole site;
+- an **inferred architecture** paragraph (rendering model, framework, hosting,
+  CDN/WAF, API style, data/payment services) with a confidence;
+- ranked **"weakest links"** — e.g. *recovered source maps + a hardcoded API
+  base + weak CORS ⇒ your private API is reconstructable* — each with evidence,
+  impact and a recommendation;
+- a **Reconstructability score** — how rebuildable an original site in the same
+  style/architecture is from the public artifacts (design system, routes,
+  structure). *A measure, not a licence to copy anyone's content or brand.*
+
 **How it's built** — web server, language/runtime, CMS, JS frameworks, UI/CSS
 libraries, hosting/CDN, analytics, payments — with confidence and versions.
 
@@ -218,6 +235,7 @@ tool used. Learn from sites; don't duplicate them.
 | `diff.js` | Change-watch: diff two reports (tech/endpoints/cert/subs/…). |
 | `wellknown.js` | Well-known files + optional exposure check. |
 | `security.js` | Grade headers/cookies/TLS/CORS into findings + score. |
+| `intel.js` | Recon Intelligence: correlate signals → ranked insights, Exposure Index, architecture, reconstructability. |
 | `report.js` | Render Markdown + self-contained HTML. |
 | `graph.js` | Interactive force-directed relationship graph (self-contained HTML). |
 | `index.js` | CLI + orchestration (single / deep). |
@@ -228,8 +246,12 @@ Extend detection via `SIGNATURES` in `fingerprints.js`; add checks in
 ## Tests
 
 ```bash
-npm test     # end-to-end against local fixture servers; no external network
+npm test     # 6 suites, end-to-end against local fixture servers; no external network
 ```
+
+Covers the engine, the serverless layer (incl. SSRF guard), net intelligence,
+the blueprint/scaffold, the graph + change-watch, and the Recon Intelligence
+correlation/ranking.
 
 ## License
 

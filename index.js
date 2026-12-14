@@ -19,6 +19,7 @@ const { extractDesignTokens, tokensCss, buildMarkdown } = require('./blueprint')
 const { snapshot } = require('./snapshot');
 const { generateScaffold } = require('./scaffold');
 const { buildGraph, renderGraphHtml } = require('./graph');
+const { analyzeIntel } = require('./intel');
 const { diffReports, renderDiff } = require('./diff');
 const { toMarkdown, toHtml } = require('./report');
 
@@ -197,6 +198,7 @@ function renderSingle(report) {
     L.push(`      ${c(C.gray, f.detail)}`);
     if (f.fix) L.push(`      ${c(C.green, 'fix: ' + f.fix)}`);
   }
+  if (report.intel) L.push(renderIntel(report.intel));
   L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.') + '\n' + c(C.gray, '  webrecon — made by Meet Dave · https://meetdave.tech'));
   return L.join('\n');
 }
@@ -227,6 +229,7 @@ async function runSingle(target, args) {
     metadata: a.resources.metadata, favicon, netintel, rawHeaders: res.headers,
     security: { grade: a.grade, score: a.score, findings: a.findings },
   };
+  report.intel = analyzeIntel(report);
   emit(report, args, renderSingle(report));
   await maybeDiff(report, args);
 }
@@ -320,6 +323,7 @@ async function runDeep(target, args) {
     endpoints, sourcemaps, wellKnown, exposure,
     security: { grade: primary.grade, score: primary.score, findings: primary.findings },
   };
+  report.intel = analyzeIntel(report);
 
   // Write artifacts.
   if (args.out) {
@@ -364,7 +368,24 @@ function renderDeepSummary(r) {
   if (r.blueprint) L.push(`  ${c(C.gray, 'blueprint'.padEnd(16))} ${r.blueprint.colors.brand.length} brand colours, ${r.blueprint.fonts.length} fonts, ${r.blueprint.spacing.length} spacing tokens`);
   if (r.sourcemaps) L.push(`  ${c(C.gray, 'source maps'.padEnd(16))} ${r.sourcemaps.maps.length} map(s), ${r.sourcemaps.sourcesFound} source file(s) recovered`);
   if (r.exposure) { const hits = r.exposure.filter((e) => e.exposed); L.push(`  ${hits.length ? c(C.red, 'exposure'.padEnd(16)) : c(C.gray, 'exposure'.padEnd(16))} ${hits.length ? c(C.red, hits.map((h) => h.path).join(', ')) : 'none'}`); }
+  if (r.intel) L.push(renderIntel(r.intel));
   L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.') + '\n' + c(C.gray, '  webrecon — made by Meet Dave · https://meetdave.tech'));
+  return L.join('\n');
+}
+
+function renderIntel(iq) {
+  const L = [];
+  const sevC = (s) => (s === 'critical' || s === 'high') ? C.red : (s === 'medium' ? C.yellow : C.gray);
+  L.push(c(C.bold, `\n╔═ 🧠 recon intelligence ${'═'.repeat(36)}`));
+  L.push(c(C.bold, `║ Exposure Index ${iq.exposureIndex}/100 (${iq.grade})`));
+  L.push(c(C.bold, `╚${'═'.repeat(58)}`));
+  if (iq.architecture) L.push(`  ${c(C.gray, 'architecture'.padEnd(16))} ${iq.architecture.summary}`);
+  if (iq.reconstructability) L.push(`  ${c(C.gray, 'reconstruct.'.padEnd(16))} ${iq.reconstructability.score}/100 — ${iq.reconstructability.verdict}`);
+  iq.insights.forEach((i, n) => {
+    L.push(`  ${c(sevC(i.severity), `#${n + 1} [${i.severity} ${Math.round(i.confidence * 100)}%]`)} ${i.title}`);
+    L.push(`      ${c(C.gray, i.impact)}`);
+    if (i.evidence && i.evidence.length) L.push(`      ${c(C.gray, 'evidence:')} ${i.evidence.slice(0, 4).join(' · ')}`);
+  });
   return L.join('\n');
 }
 

@@ -28,6 +28,7 @@ const { gather } = require('../netintel');
 const { extractDesignTokens } = require('../blueprint');
 const { toHtml } = require('../report');
 const { renderGraphHtml } = require('../graph');
+const { analyzeIntel } = require('../intel');
 
 // Whole-site crawl, bounded so it returns within the serverless timeout (60s).
 // The time budget means big sites return everything gathered so far instead of
@@ -132,7 +133,7 @@ async function runSingle(u, opts = {}) {
   const a = analysePage(res);
   const favicon = await faviconFingerprint(res.text, res.finalUrl);
   const netintel = await gather(new URL(res.finalUrl).hostname, { subdomains: opts.subdomains });
-  return {
+  const report = {
     target: u.href, analyzedAt: new Date().toISOString(), mode: 'single',
     finalUrl: res.finalUrl, status: res.statusCode, hops: res.hops, tls: res.tls,
     tech: a.tech, versionRisks: assessVersions(a.tech), resources: a.resources,
@@ -141,6 +142,8 @@ async function runSingle(u, opts = {}) {
     endpoints: { paths: a.resources.endpoints, absolute: [], websockets: [], secrets: [] },
     security: { grade: a.grade, score: a.score, findings: a.findings },
   };
+  report.intel = analyzeIntel(report);
+  return report;
 }
 
 async function runDeep(u, opts = {}) {
@@ -187,7 +190,7 @@ async function runDeep(u, opts = {}) {
   const blueprint = extractDesignTokens(htmlPages.map((p) => ({ html: p.html })), cssFetched.filter(Boolean));
   const tech = [...techMap.values()].sort((x, y) => y.confidence - x.confidence);
 
-  return {
+  const report = {
     target: u.href, analyzedAt: new Date().toISOString(), mode: 'deep', origin,
     finalUrl: crawlRes.pages[0] ? crawlRes.pages[0].url : u.href,
     robots: { present: robots.present, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
@@ -198,6 +201,8 @@ async function runDeep(u, opts = {}) {
     endpoints, sourcemaps, wellKnown, exposure: null,
     security: { grade: primary.grade, score: primary.score, findings: primary.findings },
   };
+  report.intel = analyzeIntel(report);
+  return report;
 }
 
 const handler = async (req, res) => {

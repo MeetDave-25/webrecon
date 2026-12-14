@@ -105,6 +105,26 @@ function render(r){
       ${r.mode==='deep'?`<a class="pill" href="${graphApi}" target="_blank" rel="noopener">relationship graph 🕸️</a>`:''}
       <a class="pill" href="javascript:void(0)" onclick="downloadJSON()">download JSON ↓</a></div></div></div></div>`);
 
+  // 🧠 recon intelligence (the headline reasoning layer)
+  if(r.intel){ const iq=r.intel;
+    L.push('<h2>🧠 Recon Intelligence</h2>');
+    L.push(`<div class="card"><div class="gradeline">
+      <div class="gbox" style="background:${gColor(iq.grade)}">${iq.exposureIndex}</div>
+      <div><div style="font-size:16px;font-weight:700">Exposure Index ${iq.exposureIndex}/100 · grade ${iq.grade}</div>
+      <div class="muted">${esc(iq.summary)}</div></div></div>
+      <table style="margin-top:10px">
+        ${iq.architecture?`<tr><th>Architecture</th><td>${esc(iq.architecture.summary)} <span class="muted">(${Math.round((iq.architecture.confidence||0)*100)}% conf)</span></td></tr>`:''}
+        ${iq.reconstructability?`<tr><th>Reconstructability</th><td><b>${iq.reconstructability.score}/100</b> — ${esc(iq.reconstructability.verdict)}${iq.reconstructability.basis.length?`<br><span class="muted">${esc(iq.reconstructability.basis.join(' · '))}</span>`:''}</td></tr>`:''}
+      </table></div>`);
+    if(iq.insights&&iq.insights.length){ L.push('<h4 style="margin-top:12px">Weakest links — ranked by impact × confidence</h4>');
+      iq.insights.forEach((i,n)=>{ L.push(`<div class="finding ${i.severity==='low'||i.severity==='info'?'info':(i.severity==='medium'?'warn':'fail')}">
+        <div><span class="badge" style="background:${sevCol(i.severity)}">${esc(i.severity)} · ${Math.round(i.confidence*100)}%</span> <b>#${n+1} ${esc(i.title)}</b></div>
+        <div class="muted">${esc(i.impact)}</div>
+        ${i.evidence&&i.evidence.length?`<div style="margin-top:4px">${i.evidence.map(e=>`<code>${esc(e)}</code>`).join('')}</div>`:''}
+        <div class="fix">do: ${esc(i.recommendation)}</div></div>`); });
+    } else L.push('<p class="muted">No correlated risks stood out.</p>');
+  }
+
   // tech
   const byCat={}; (r.tech||[]).forEach(t=>(byCat[t.category]=byCat[t.category]||[]).push(t));
   L.push('<h2>Technology</h2>');
