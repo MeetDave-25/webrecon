@@ -57,7 +57,8 @@ function tlsCertificate(hostname, port = 443) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (v) => { if (!settled) { settled = true; resolve(v); } };
-    const socket = tls.connect({ host: hostname, port, servername: hostname, timeout: 8000, rejectUnauthorized: false }, () => {
+    const isIp = require('node:net').isIP(hostname) !== 0;
+    const socket = tls.connect({ host: hostname, port, servername: isIp ? undefined : hostname, timeout: 8000, rejectUnauthorized: false }, () => {
       const cert = socket.getPeerCertificate(true) || {};
       const authorized = socket.authorized;
       const authError = socket.authorizationError ? String(socket.authorizationError) : null;

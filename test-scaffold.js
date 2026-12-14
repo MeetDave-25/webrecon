@@ -1,0 +1,84 @@
+'use strict';
+
+// Tests for the one-click scaffold and the change-watch diff.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { generateScaffold } = require('./scaffold');
+const { diffReports, renderDiff } = require('./diff');
+
+let failed = 0;
+const ok = (c, m) => { if (!c) { console.error('FAIL:', m); failed++; } else console.log('ok  -', m); };
+
+function testScaffold() {
+  console.log('== scaffold: blueprint -> runnable project ==');
+  const report = {
+    target: 'https://acme.com/',
+    tech: [{ name: 'React' }],
+    blueprint: {
+      colors: { brand: [{ value: '#4f46e5', count: 5 }, { value: '#ec4899', count: 2 }], neutral: [{ value: '#ffffff', count: 3 }] },
+      fonts: ['Inter,sans-serif'], fontWeights: ['600'], typeScale: ['16px', '32px'], spacing: ['8px', '16px', '24px'],
+      radius: ['10px', '16px'], shadows: ['0 1px 2px rgba(0,0,0,.1)'], breakpoints: [768],
+      layout: { header: true, nav: true, main: true, footer: true, sections: 3, forms: 1, buttons: 2, usesGrid: true, usesFlex: true, usesCssVars: true, darkMode: true },
+    },
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wr-scaf-'));
+  const s = generateScaffold(report, dir);
+  ok(s.name === 'Acme', 'derives brand name from hostname');
+  for (const f of ['index.html', 'css/tokens.css', 'css/styles.css', 'js/main.js', 'README.md', 'package.json']) {
+    ok(fs.existsSync(path.join(dir, f)), `writes ${f}`);
+  }
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  ok(html.includes('css/tokens.css') && html.includes('css/styles.css'), 'index.html links the stylesheets');
+  ok(/<!DOCTYPE html>/i.test(html) && html.includes('</html>'), 'index.html is well-formed');
+  ok((html.match(/class="card"/g) || []).length === 3, 'renders a card per observed section');
+  ok(html.includes('<form'), 'includes a form because the site had one');
+  const tokens = fs.readFileSync(path.join(dir, 'css/tokens.css'), 'utf8');
+  ok(/--color-brand-1:\s*#4f46e5/.test(tokens), 'tokens.css carries the extracted palette');
+  const styles = fs.readFileSync(path.join(dir, 'css/styles.css'), 'utf8');
+  ok(/var\(--color-brand-1/.test(styles) && /prefers-color-scheme: dark/.test(styles), 'styles.css wires tokens + dark mode');
+  const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  ok(pkg.scripts && pkg.scripts.dev, 'package.json has a dev script');
+  ok(fs.readFileSync(path.join(dir, 'README.md'), 'utf8').includes('meetdave.tech'), 'README credits author');
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+function testDiff() {
+  console.log('\n== change-watch: report diff ==');
+  const base = {
+    target: 'https://acme.com/', analyzedAt: 't1', security: { grade: 'B', score: 82 },
+    tech: [{ name: 'nginx', version: '1.0' }, { name: 'jQuery', version: '3.6.0' }],
+    endpoints: { paths: ['/api/a'], absolute: [], websockets: [] },
+    netintel: { tls: { issuer: 'LE', validTo: '2027', san: ['acme.com'] }, certTransparency: { subdomains: ['a.acme.com'] } },
+    rawHeaders: { server: 'nginx', 'x-old': '1' }, exposure: [],
+  };
+  const now = {
+    target: 'https://acme.com/', analyzedAt: 't2', security: { grade: 'C', score: 70 },
+    tech: [{ name: 'nginx', version: '1.2' }, { name: 'React', version: null }],
+    endpoints: { paths: ['/api/a', '/api/b'], absolute: [], websockets: [] },
+    netintel: { tls: { issuer: 'LE', validTo: '2028', san: ['acme.com', 'new.acme.com'] }, certTransparency: { subdomains: ['a.acme.com', 'beta.acme.com'] } },
+    rawHeaders: { server: 'nginx', 'x-new': '2' }, exposure: [{ path: '/.git/config', exposed: true }],
+  };
+  const ch = diffReports(base, now);
+  ok(ch.hasChanges, 'detects that something changed');
+  ok(ch.security && ch.security.gradeTo === 'C', 'detects security grade drop');
+  ok(ch.tech.added.includes('React'), 'detects added tech');
+  ok(ch.tech.removed.includes('jQuery'), 'detects removed tech');
+  ok(ch.tech.versionChanged.some((t) => t.name === 'nginx' && t.to === '1.2'), 'detects version change');
+  ok(ch.endpoints.added.includes('/api/b'), 'detects new endpoint');
+  ok(ch.subdomains.added.includes('beta.acme.com'), 'detects new subdomain');
+  ok(ch.tls.validTo && ch.tls.san.added.includes('new.acme.com'), 'detects cert expiry + SAN change');
+  ok(ch.headers.added.includes('x-new') && ch.headers.removed.includes('x-old'), 'detects header changes');
+  ok(ch.newExposures.includes('/.git/config'), 'flags a newly-exposed path');
+  const text = renderDiff(ch, false);
+  ok(/change-watch/.test(text) && /EXPOSED/.test(text), 'renders a readable diff');
+
+  const same = diffReports(base, base);
+  ok(!same.hasChanges, 'identical reports show no changes');
+  ok(/No changes/.test(renderDiff(same, false)), 'renders the no-change message');
+}
+
+testScaffold();
+testDiff();
+console.log(`\n${failed === 0 ? 'ALL PASSED' : failed + ' FAILED'}`);
+process.exit(failed ? 1 : 0);

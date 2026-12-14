@@ -64,6 +64,19 @@ same-origin assets and rewrites references so the copy opens offline. For
 **backups / migration of sites you own or are authorised to mirror** — gated
 behind an explicit authorization flag. Not for republishing others' sites.
 
+**One-click scaffold** (`--scaffold <dir>`) — turns the Build Blueprint into a
+**real, runnable starter project**: a clean static site (no build step, opens
+straight in a browser) wired to the extracted `tokens.css` and the observed
+layout skeleton, with placeholder content. Go from recon → a running project you
+own in one command. Clean-room: your structure + a design direction, none of the
+analysed site's content.
+
+**Change-watch** (`--diff <baseline.json>`) — compares the current scan against a
+saved report and surfaces **what changed**: tech, versions, endpoints,
+subdomains, TLS cert (issuer/expiry/SANs), security grade, headers, and new
+exposures. Save a baseline with `--json baseline.json`, then diff against it on a
+schedule (cron / CI) to monitor your own sites for drift.
+
 **Exposure check** (`--check-exposure`, off by default) — probes a small, fixed
 set of commonly-misconfigured sensitive paths (`/.git/config`, `/.env`,
 `/.DS_Store`, backup files, …) and reports any that are publicly served. This is
@@ -92,6 +105,8 @@ node index.js <url> [options]
   --subdomains           Enumerate subdomains from crt.sh Certificate Transparency logs.
   --snapshot <dir>       Download an offline copy (pages + assets). Needs --i-am-authorized.
   --i-am-authorized      Confirm you own / may mirror the target (required for --snapshot).
+  --scaffold <dir>       Generate a runnable starter project from the design blueprint.
+  --diff <report.json>   Compare this scan against a saved baseline (change-watch).
   --delay <ms>           Delay between requests (default: robots crawl-delay or 150ms).
   --json <file|->        Also emit JSON (- = stdout).
   --no-color             Disable ANSI colour.
@@ -168,6 +183,8 @@ tool used. Learn from sites; don't duplicate them.
 | `netintel.js` | DNS/PTR, TLS certificate, crt.sh subdomain discovery. |
 | `blueprint.js` | Design-token extraction + BUILD.md / tokens.css generator. |
 | `snapshot.js` | Authorized offline site downloader (pages + assets). |
+| `scaffold.js` | Blueprint → runnable static starter project. |
+| `diff.js` | Change-watch: diff two reports (tech/endpoints/cert/subs/…). |
 | `wellknown.js` | Well-known files + optional exposure check. |
 | `security.js` | Grade headers/cookies/TLS/CORS into findings + score. |
 | `report.js` | Render Markdown + self-contained HTML. |

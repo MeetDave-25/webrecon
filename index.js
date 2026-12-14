@@ -17,6 +17,8 @@ const { faviconFingerprint } = require('./favicon');
 const { gather } = require('./netintel');
 const { extractDesignTokens, tokensCss, buildMarkdown } = require('./blueprint');
 const { snapshot } = require('./snapshot');
+const { generateScaffold } = require('./scaffold');
+const { diffReports, renderDiff } = require('./diff');
 const { toMarkdown, toHtml } = require('./report');
 
 // ---------------------------------------------------------------------------
@@ -41,7 +43,7 @@ const log = (s = '') => process.stderr.write(s + '\n');
 function parseArgs(argv) {
   const a = { url: null, json: null, deep: false, out: null, maxPages: 50, maxDepth: 3,
     extractSources: false, checkExposure: false, subdomains: false, snapshot: null, authorized: false,
-    delay: null, concurrency: 6, help: false };
+    scaffold: null, diff: null, delay: null, concurrency: 6, help: false };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
     const next = () => argv[++i];
@@ -55,6 +57,8 @@ function parseArgs(argv) {
     else if (x === '--subdomains') a.subdomains = true;
     else if (x === '--snapshot') a.snapshot = next();
     else if (x === '--i-am-authorized') a.authorized = true;
+    else if (x === '--scaffold') { a.scaffold = next(); a.deep = true; }
+    else if (x === '--diff') a.diff = next();
     else if (x === '--delay') a.delay = parseInt(next(), 10);
     else if (x === '--concurrency') a.concurrency = parseInt(next(), 10) || 6;
     else if (x === '--no-color') COLOR = false;
@@ -85,6 +89,8 @@ Options:
   --snapshot <dir>       Download an offline copy (pages + assets) to <dir>.
                          Requires --i-am-authorized. Own-site / authorised use only.
   --i-am-authorized      Confirm you own or are permitted to mirror the target.
+  --scaffold <dir>       Generate a runnable starter project from the design blueprint.
+  --diff <report.json>   Compare this scan against a saved baseline (change-watch).
   --delay <ms>           Delay between requests (default: robots crawl-delay or 150ms).
   --json <file|->        Also write machine-readable JSON (- = stdout).
   --no-color             Disable ANSI colour.
@@ -221,6 +227,7 @@ async function runSingle(target, args) {
     security: { grade: a.grade, score: a.score, findings: a.findings },
   };
   emit(report, args, renderSingle(report));
+  await maybeDiff(report, args);
 }
 
 async function runDeep(target, args) {
@@ -326,7 +333,12 @@ async function runDeep(target, args) {
     fs.writeFileSync(path.join(bpDir, 'BUILD.md'), buildMarkdown(report, blueprint));
     log(c(C.green, `\n✔ Wrote ${path.join(args.out, 'report.html')} (+ .md, .json, blueprint/${args.extractSources ? ', sources/' : ''})`));
   }
+  if (args.scaffold) {
+    const s = generateScaffold(report, args.scaffold);
+    log(c(C.green, `✔ Scaffolded "${s.name}" starter → ${path.join(s.outDir, s.entry)} (open it, or: npx serve ${s.outDir})`));
+  }
   emit(report, args, renderDeepSummary(report));
+  await maybeDiff(report, args);
 }
 
 function renderDeepSummary(r) {
@@ -360,6 +372,18 @@ function emit(report, args, humanText) {
     fs.writeFileSync(args.json, out); log(c(C.gray, `JSON written to ${args.json}`));
   }
   console.log(humanText);
+}
+
+async function maybeDiff(report, args) {
+  if (!args.diff) return;
+  let prev;
+  try { prev = JSON.parse(fs.readFileSync(args.diff, 'utf8')); }
+  catch (e) { log(c(C.yellow, `\n(diff skipped: cannot read ${args.diff}: ${e.message})`)); return; }
+  const ch = diffReports(prev, report);
+  console.log('\n' + renderDiff(ch, COLOR));
+  if (args.out) {
+    fs.writeFileSync(path.join(args.out, 'diff.json'), JSON.stringify(ch, null, 2));
+  }
 }
 
 async function runSnapshot(target, args) {
