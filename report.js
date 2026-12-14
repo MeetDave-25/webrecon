@@ -1,0 +1,186 @@
+'use strict';
+
+// Renders an aggregated recon report to Markdown and a self-contained HTML
+// file (no external assets, works offline). Everything here is formatting of
+// data already gathered passively.
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function gradeColor(grade) {
+  return { A: '#16a34a', B: '#65a30d', C: '#ca8a04', D: '#ea580c', E: '#dc2626', F: '#b91c1c' }[grade] || '#6b7280';
+}
+
+// ---------------------------------------------------------------- Markdown
+function toMarkdown(r) {
+  const L = [];
+  L.push(`# Recon report — ${r.target}`);
+  L.push(`\n_Generated ${r.analyzedAt} · passive analysis only_\n`);
+  L.push(`- **Final URL:** ${r.finalUrl || r.target}`);
+  if (r.origin) L.push(`- **Origin:** ${r.origin}`);
+  if (r.crawl) L.push(`- **Pages crawled:** ${r.crawl.pages.length} (visited ${r.crawl.visited})`);
+  L.push(`- **Security grade:** ${r.security.grade} (${r.security.score}/100)`);
+
+  L.push(`\n## Technology`);
+  if (!r.tech.length) L.push('_No signatures matched._');
+  const byCat = {};
+  for (const t of r.tech) (byCat[t.category] ||= []).push(t);
+  for (const [cat, items] of Object.entries(byCat)) {
+    L.push(`- **${cat}:** ` + items.map((t) => `${t.name}${t.version ? ' ' + t.version : ''} (${t.confidence}%)`).join(', '));
+  }
+
+  if (r.crawl) {
+    L.push(`\n## Pages`);
+    L.push('| # | Status | Grade | Title | URL |');
+    L.push('|---|--------|-------|-------|-----|');
+    r.crawl.pages.forEach((p, i) => {
+      L.push(`| ${i + 1} | ${p.status} | ${p.grade || '-'} | ${(p.title || '').replace(/\|/g, '/').slice(0, 60)} | ${p.url} |`);
+    });
+    if (r.crawl.skipped.length) L.push(`\n_Skipped ${r.crawl.skipped.length} URL(s) per robots.txt._`);
+  }
+
+  L.push(`\n## Source & data map`);
+  L.push(`- **Scripts:** ${r.assets.scripts.length}`);
+  L.push(`- **Stylesheets:** ${r.assets.stylesheets.length}`);
+  L.push(`- **Third-party hosts:** ${r.assets.thirdPartyHosts.join(', ') || '—'}`);
+
+  if (r.endpoints) {
+    L.push(`\n## API / endpoints (referenced in client code)`);
+    const all = [...r.endpoints.paths, ...r.endpoints.absolute, ...r.endpoints.websockets];
+    if (!all.length) L.push('_None found._');
+    for (const e of all.slice(0, 200)) L.push(`- \`${e}\``);
+    if (r.endpoints.secrets && r.endpoints.secrets.length) {
+      L.push(`\n### ⚠ Possible secrets in client code`);
+      for (const s of r.endpoints.secrets) L.push(`- **${s.type}** in ${s.where} — \`${s.sample}\``);
+    }
+  }
+
+  if (r.sourcemaps) {
+    L.push(`\n## Source maps`);
+    L.push(`- Maps found: ${r.sourcemaps.maps.length}; original source files recovered: ${r.sourcemaps.sourcesFound}${r.sourcemaps.outDir ? ` (written to \`${r.sourcemaps.outDir}\`)` : ''}`);
+    for (const m of r.sourcemaps.maps) {
+      L.push(`  - ${m.accessible ? '✅' : '❌'} ${m.js} → ${m.mapUrl}${m.withContent != null ? ` (${m.withContent}/${m.sources} with content)` : ''}`);
+    }
+  }
+
+  if (r.wellKnown && r.wellKnown.length) {
+    L.push(`\n## Well-known files`);
+    for (const w of r.wellKnown) L.push(`- ${w.status} \`${w.path}\``);
+  }
+
+  if (r.exposure) {
+    L.push(`\n## Exposure check`);
+    const hits = r.exposure.filter((e) => e.exposed);
+    if (!hits.length) L.push('_No commonly-misconfigured sensitive paths were publicly served._');
+    for (const e of r.exposure) {
+      const mark = e.exposed ? '🔴 EXPOSED' : e.inconclusive ? '🟡 inconclusive (200 HTML)' : `${e.status}`;
+      L.push(`- ${mark} \`${e.path}\` — ${e.note}`);
+    }
+  }
+
+  L.push(`\n## Security findings`);
+  const order = { fail: 0, warn: 1, info: 2, pass: 3 };
+  for (const f of [...r.security.findings].sort((a, b) => order[a.status] - order[b.status])) {
+    L.push(`- **[${f.severity}] ${f.title}** (${f.status})`);
+    L.push(`  - ${f.detail}`);
+    if (f.fix) L.push(`  - _fix:_ ${f.fix}`);
+  }
+
+  L.push(`\n---\n_Passive analysis only — no attacks performed. Authorised use only._`);
+  return L.join('\n');
+}
+
+// ---------------------------------------------------------------- HTML
+function toHtml(r) {
+  const sevBadge = (sev) => {
+    const col = { high: '#dc2626', medium: '#d97706', low: '#2563eb', info: '#6b7280' }[sev] || '#6b7280';
+    return `<span class="badge" style="background:${col}">${sev}</span>`;
+  };
+  const statusDot = (s) => ({ pass: '🟢', fail: '🔴', warn: '🟡', info: '⚪' }[s] || '⚪');
+
+  const techCards = (() => {
+    const byCat = {};
+    for (const t of r.tech) (byCat[t.category] ||= []).push(t);
+    return Object.entries(byCat).map(([cat, items]) =>
+      `<div class="card"><h4>${esc(cat)}</h4><ul>${items.map((t) =>
+        `<li>${esc(t.name)}${t.version ? ' <b>' + esc(t.version) + '</b>' : ''} <span class="muted">${t.confidence}%</span></li>`).join('')}</ul></div>`).join('');
+  })();
+
+  const pagesRows = r.crawl ? r.crawl.pages.map((p, i) =>
+    `<tr><td>${i + 1}</td><td>${p.status}</td><td style="color:${gradeColor(p.grade)}"><b>${p.grade || '-'}</b></td><td>${esc(p.title || '')}</td><td><a href="${esc(p.url)}">${esc(p.url)}</a></td></tr>`).join('') : '';
+
+  const endpointItems = r.endpoints
+    ? [...r.endpoints.paths, ...r.endpoints.absolute, ...r.endpoints.websockets].slice(0, 400)
+        .map((e) => `<code>${esc(e)}</code>`).join('')
+    : '';
+
+  const secretItems = (r.endpoints && r.endpoints.secrets || []).map((s) =>
+    `<li>🔑 <b>${esc(s.type)}</b> in ${esc(s.where)} — <code>${esc(s.sample)}</code></li>`).join('');
+
+  const exposureRows = r.exposure ? r.exposure.map((e) =>
+    `<tr class="${e.exposed ? 'danger' : ''}"><td>${e.exposed ? '🔴 EXPOSED' : e.inconclusive ? '🟡 ?' : e.status}</td><td><code>${esc(e.path)}</code></td><td>${esc(e.note)}</td></tr>`).join('') : '';
+
+  const order = { fail: 0, warn: 1, info: 2, pass: 3 };
+  const findingRows = [...r.security.findings].sort((a, b) => order[a.status] - order[b.status]).map((f) =>
+    `<div class="finding ${f.status}"><div>${statusDot(f.status)} ${sevBadge(f.severity)} <b>${esc(f.title)}</b></div>
+     <div class="muted">${esc(f.detail)}</div>${f.fix ? `<div class="fix">fix: ${esc(f.fix)}</div>` : ''}</div>`).join('');
+
+  const smBlock = r.sourcemaps ? `<section><h2>Source maps</h2>
+    <p>${r.sourcemaps.maps.length} map(s); <b>${r.sourcemaps.sourcesFound}</b> original source file(s) recovered${r.sourcemaps.outDir ? ` → <code>${esc(r.sourcemaps.outDir)}</code>` : ''}.</p>
+    <ul>${r.sourcemaps.maps.map((m) => `<li>${m.accessible ? '✅' : '❌'} <code>${esc(m.js)}</code> → <code>${esc(m.mapUrl)}</code>${m.withContent != null ? ` (${m.withContent}/${m.sources})` : ''}</li>`).join('')}</ul></section>` : '';
+
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recon — ${esc(r.target)}</title>
+<style>
+:root{color-scheme:light dark}
+*{box-sizing:border-box}
+body{font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#0b0f17;color:#e5e7eb}
+header{padding:28px 32px;background:linear-gradient(135deg,#111827,#1f2937);border-bottom:1px solid #263142}
+h1{margin:0 0 6px;font-size:22px}
+h2{margin:28px 0 12px;font-size:18px;border-bottom:1px solid #263142;padding-bottom:6px}
+h4{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:#93c5fd}
+.wrap{max-width:1100px;margin:0 auto;padding:0 32px 60px}
+.grade{display:inline-flex;align-items:center;gap:10px;font-size:15px;margin-top:8px}
+.gbox{width:54px;height:54px;border-radius:12px;display:grid;place-items:center;font-size:28px;font-weight:800;color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.card{background:#111827;border:1px solid #263142;border-radius:10px;padding:12px 14px}
+.card ul{margin:0;padding-left:16px}
+.muted{color:#9ca3af;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #1f2937;vertical-align:top}
+th{color:#93c5fd;font-weight:600}
+code{background:#0f172a;border:1px solid #1e293b;border-radius:5px;padding:1px 6px;font-size:12px;display:inline-block;margin:2px 4px 2px 0;word-break:break-all}
+.badge{color:#fff;border-radius:999px;padding:1px 8px;font-size:11px;text-transform:uppercase;font-weight:700}
+.finding{background:#111827;border:1px solid #263142;border-left-width:4px;border-radius:8px;padding:10px 12px;margin:8px 0}
+.finding.fail{border-left-color:#dc2626}.finding.warn{border-left-color:#d97706}
+.finding.pass{border-left-color:#16a34a}.finding.info{border-left-color:#6b7280}
+.fix{color:#86efac;font-size:13px;margin-top:4px}
+tr.danger{background:#3f1d1d}
+footer{color:#6b7280;font-size:12px;padding:20px 32px;border-top:1px solid #263142;text-align:center}
+a{color:#93c5fd}
+</style></head><body>
+<header><div class="wrap" style="padding:0">
+  <h1>Passive recon report</h1>
+  <div class="muted">${esc(r.target)} · generated ${esc(r.analyzedAt)}</div>
+  <div class="grade"><span class="gbox" style="background:${gradeColor(r.security.grade)}">${r.security.grade}</span>
+    <span>Security posture <b>${r.security.score}/100</b>${r.crawl ? ` · ${r.crawl.pages.length} pages` : ''}</span></div>
+</div></header>
+<div class="wrap">
+  <section><h2>Technology</h2><div class="grid">${techCards || '<p class="muted">No signatures matched.</p>'}</div></section>
+  ${r.crawl ? `<section><h2>Pages (${r.crawl.pages.length})</h2><table><tr><th>#</th><th>Status</th><th>Grade</th><th>Title</th><th>URL</th></tr>${pagesRows}</table></section>` : ''}
+  <section><h2>Source &amp; data map</h2>
+    <p class="muted">${r.assets.scripts.length} scripts · ${r.assets.stylesheets.length} stylesheets · third-party: ${esc(r.assets.thirdPartyHosts.join(', ') || '—')}</p></section>
+  ${r.endpoints ? `<section><h2>API / endpoints referenced in client code</h2><div>${endpointItems || '<p class="muted">None found.</p>'}</div>${secretItems ? `<h4 style="margin-top:14px;color:#fca5a5">⚠ Possible secrets</h4><ul>${secretItems}</ul>` : ''}</section>` : ''}
+  ${smBlock}
+  ${r.exposure ? `<section><h2>Exposure check</h2><table><tr><th>Result</th><th>Path</th><th>Note</th></tr>${exposureRows}</table></section>` : ''}
+  <section><h2>Security findings</h2>${findingRows}</section>
+</div>
+<footer>Passive analysis only — no attacks performed. Authorised / own-site use only.</footer>
+</body></html>`;
+}
+
+module.exports = { toMarkdown, toHtml };

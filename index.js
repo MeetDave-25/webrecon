@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { fetchWithRedirects, fetchResource, pool } = require('./fetch');
+const { detectTech } = require('./detect');
+const { extractResources } = require('./extract');
+const { analyzeSecurity, scoreFindings } = require('./security');
+const { loadRobots, loadSitemaps } = require('./robots');
+const { crawl, sameOrigin } = require('./crawler');
+const { reconstructSources } = require('./sourcemaps');
+const { harvestEndpoints } = require('./endpoints');
+const { fetchWellKnown, checkExposure } = require('./wellknown');
+const { toMarkdown, toHtml } = require('./report');
+
+// ---------------------------------------------------------------------------
+// webrecon — passive website reconnaissance & security-posture analyzer.
+//
+//   Single-page (default): one URL → stack, source map, security grade.
+//   Deep (--deep / --crawl): same-origin crawl → full site reverse-engineering
+//     report: every page, aggregated stack, all assets & third parties, API
+//     endpoints harvested from JS, reconstructed source from exposed maps,
+//     well-known files, optional exposure check, and HTML/MD/JSON reports.
+//
+// Passive only: GET requests to published resources. NO fuzzing, brute-forcing,
+// injection, authenticated probing, or exploitation. Authorised / own-site use.
+// ---------------------------------------------------------------------------
+
+const C = { reset: '\x1b[0m', dim: '\x1b[2m', bold: '\x1b[1m', red: '\x1b[31m',
+  green: '\x1b[32m', yellow: '\x1b[33m', blue: '\x1b[34m', cyan: '\x1b[36m', gray: '\x1b[90m' };
+let COLOR = process.stdout.isTTY || process.env.FORCE_COLOR === '1';
+const c = (code, s) => (COLOR ? code + s + C.reset : s);
+const log = (s = '') => process.stderr.write(s + '\n');
+
+function parseArgs(argv) {
+  const a = { url: null, json: null, deep: false, out: null, maxPages: 50, maxDepth: 3,
+    extractSources: false, checkExposure: false, delay: null, concurrency: 6, help: false };
+  for (let i = 0; i < argv.length; i++) {
+    const x = argv[i];
+    const next = () => argv[++i];
+    if (x === '--json') a.json = next() || '-';
+    else if (x === '--deep' || x === '--crawl') a.deep = true;
+    else if (x === '--out' || x === '-o') { a.out = next(); a.deep = true; }
+    else if (x === '--max-pages') a.maxPages = parseInt(next(), 10) || 50;
+    else if (x === '--max-depth') a.maxDepth = parseInt(next(), 10) || 3;
+    else if (x === '--extract-sources') { a.extractSources = true; a.deep = true; }
+    else if (x === '--check-exposure') { a.checkExposure = true; a.deep = true; }
+    else if (x === '--delay') a.delay = parseInt(next(), 10);
+    else if (x === '--concurrency') a.concurrency = parseInt(next(), 10) || 6;
+    else if (x === '--no-color') COLOR = false;
+    else if (x === '-h' || x === '--help') a.help = true;
+    else if (!x.startsWith('-')) a.url = x;
+  }
+  return a;
+}
+
+function usage() {
+  return `webrecon — passive website analyzer & site reverse-engineering
+
+Usage:
+  node index.js <url> [options]
+
+Modes:
+  (default)              Analyse a single page.
+  --deep, --crawl        Crawl the whole origin and build a full report.
+
+Options:
+  --out, -o <dir>        Write report.html/.md/.json (+ sources) to <dir> (implies --deep).
+  --max-pages <n>        Max pages to crawl (default 50).
+  --max-depth <n>        Max link depth (default 3).
+  --extract-sources      Reconstruct original source from exposed .map files (implies --deep).
+  --check-exposure       Probe a small fixed set of common misconfig paths (.git/.env/…).
+                         Authorised / own-site use only. OFF by default.
+  --delay <ms>           Delay between requests (default: robots crawl-delay or 150ms).
+  --json <file|->        Also write machine-readable JSON (- = stdout).
+  --no-color             Disable ANSI colour.
+  -h, --help
+
+Examples:
+  node index.js https://example.com
+  node index.js https://example.com --deep --out ./report
+  node index.js https://example.com --deep --extract-sources --check-exposure --out ./report
+
+Passive analysis only — no attacks performed. Run only against sites you own
+or are explicitly authorised to assess.`;
+}
+
+function normalizeUrl(input) {
+  if (!/^https?:\/\//i.test(input)) input = 'https://' + input;
+  return new URL(input).href;
+}
+
+function scriptUrlsFromHtml(html, baseUrl) {
+  const out = new Set();
+  const re = /<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
+  let m;
+  while ((m = re.exec(html)) !== null) {
+    try { out.add(new URL(m[1], baseUrl).href); } catch { /* ignore */ }
+  }
+  return [...out];
+}
+
+// --------------------------------------------------------- single-page render
+const sevColor = { high: C.red, medium: C.yellow, low: C.blue, info: C.gray };
+const statusIcon = (s) => s === 'pass' ? c(C.green, '✔') : s === 'fail' ? c(C.red, '✘')
+  : s === 'warn' ? c(C.yellow, '▲') : c(C.gray, 'ℹ');
+
+function renderSingle(report) {
+  const L = [];
+  const h = (t) => L.push('\n' + c(C.bold + C.cyan, t));
+  const kv = (k, v) => L.push(`  ${c(C.gray, k.padEnd(14))} ${v}`);
+  L.push(c(C.bold, `\n╔═ webrecon ${'═'.repeat(48)}`));
+  L.push(c(C.bold, `║ ${report.target}`));
+  L.push(c(C.bold, `╚${'═'.repeat(58)}`));
+  h('Request chain');
+  for (const hop of report.hops) {
+    const code = hop.status >= 400 ? c(C.red, hop.status) : hop.status >= 300 ? c(C.yellow, hop.status) : c(C.green, hop.status);
+    L.push(`  ${code}  ${hop.url}${hop.location ? c(C.gray, '  → ' + hop.location) : ''}`);
+  }
+  h('Transport (TLS)');
+  if (report.tls) { kv('protocol', report.tls.protocol || '—'); kv('cipher', report.tls.cipher ? report.tls.cipher.name : '—');
+    kv('issuer', report.tls.issuer ? (report.tls.issuer.O || report.tls.issuer.CN || '—') : '—'); kv('valid to', report.tls.validTo || '—'); }
+  else kv('tls', 'not HTTPS');
+  h('Technology');
+  const byCat = {};
+  for (const t of report.tech) (byCat[t.category] ||= []).push(t);
+  if (!report.tech.length) L.push(c(C.gray, '  (no signatures matched)'));
+  for (const [cat, items] of Object.entries(byCat))
+    kv(cat, items.map((t) => `${t.name}${t.version ? ' ' + t.version : ''} ${c(C.gray, `(${t.confidence}%)`)}`).join(', '));
+  h('Source & data map');
+  kv('scripts', String(report.resources.counts.scripts));
+  kv('stylesheets', String(report.resources.stylesheets.length));
+  kv('3rd-party', report.resources.thirdPartyHosts.join(', ') || '—');
+  if (report.resources.endpoints.length) { L.push(`  ${c(C.gray, 'endpoints'.padEnd(14))}`); for (const e of report.resources.endpoints.slice(0, 25)) L.push(`    ${c(C.blue, e)}`); }
+  if (report.resources.sourceMaps.length) { L.push(`  ${c(C.yellow, 'source maps'.padEnd(14))} ${c(C.yellow, 'EXPOSED:')}`); for (const s of report.resources.sourceMaps) L.push(`    ${s}`); }
+  h(`Security posture — ${c(C.bold, report.security.grade)} (${report.security.score}/100)`);
+  const order = { fail: 0, warn: 1, info: 2, pass: 3 };
+  for (const f of [...report.security.findings].sort((x, y) => order[x.status] - order[y.status])) {
+    L.push(`  ${statusIcon(f.status)} ${c(sevColor[f.severity], `[${f.severity}]`)} ${c(C.bold, f.title)}`);
+    L.push(`      ${c(C.gray, f.detail)}`);
+    if (f.fix) L.push(`      ${c(C.green, 'fix: ' + f.fix)}`);
+  }
+  L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.'));
+  return L.join('\n');
+}
+
+function analysePage(res) {
+  const scriptUrls = scriptUrlsFromHtml(res.text || res.body || '', res.finalUrl || res.url);
+  const headers = res.headers || {};
+  const body = res.text != null ? res.text : (res.html || '');
+  const tech = detectTech({ headers, body, setCookies: res.setCookies || [], scriptUrls });
+  const resources = extractResources({ body, baseUrl: res.finalUrl || res.url });
+  const findings = analyzeSecurity({ url: new URL(res.finalUrl || res.url), headers, setCookies: res.setCookies || [], body, tls: res.tls });
+  const { score, grade } = scoreFindings(findings);
+  return { tech, resources, findings, score, grade, scriptUrls };
+}
+
+// ------------------------------------------------------------------- modes
+async function runSingle(target, args) {
+  let res;
+  try { res = await fetchWithRedirects(target); }
+  catch (err) { log(c(C.red, `error fetching ${target}: ${err.message}`)); process.exit(2); }
+  const a = analysePage(res);
+  const report = {
+    target, analyzedAt: new Date().toISOString(), mode: 'single',
+    finalUrl: res.finalUrl, status: res.statusCode, hops: res.hops, tls: res.tls,
+    tech: a.tech, resources: a.resources, security: { grade: a.grade, score: a.score, findings: a.findings },
+  };
+  emit(report, args, renderSingle(report));
+}
+
+async function runDeep(target, args) {
+  const origin = new URL(target).origin;
+  log(c(C.cyan, `\n▶ Deep recon: ${origin}`));
+
+  log(c(C.gray, '· robots.txt & sitemaps'));
+  const robots = await loadRobots(origin);
+  const sitemapUrls = robots.parsed.sitemaps.length ? await loadSitemaps(robots.parsed.sitemaps, 500) : [];
+  const seed = sitemapUrls.filter((u) => sameOrigin(u, origin)).slice(0, args.maxPages);
+
+  log(c(C.gray, `· crawling (max ${args.maxPages} pages, depth ${args.maxDepth})`));
+  const crawlRes = await crawl({
+    startUrl: target, seed, rules: robots.rules,
+    maxPages: args.maxPages, maxDepth: args.maxDepth,
+    delayMs: args.delay, onProgress: (m) => log(c(C.gray, '  ' + m)),
+  });
+
+  const htmlPages = crawlRes.pages.filter((p) => p.html);
+  // Per-page analysis + aggregation.
+  const techMap = new Map();
+  const scripts = new Set(); const stylesheets = new Set(); const thirdParty = new Set();
+  let primary = null;
+  for (const p of htmlPages) {
+    const a = analysePage(p);
+    p.grade = a.grade; p.score = a.score;
+    if (!primary) primary = { findings: a.findings, grade: a.grade, score: a.score };
+    for (const t of a.tech) {
+      const prev = techMap.get(t.name);
+      if (!prev || t.confidence > prev.confidence) techMap.set(t.name, t);
+    }
+    a.resources.scripts.forEach((s) => scripts.add(s));
+    a.resources.stylesheets.forEach((s) => stylesheets.add(s));
+    a.resources.thirdPartyHosts.forEach((s) => thirdParty.add(s));
+    a.scriptUrls.forEach((s) => scripts.add(s));
+  }
+  if (!primary) primary = { findings: [], grade: 'F', score: 0 };
+
+  // Fetch unique JS (same-origin first) for endpoint harvest + source maps.
+  const jsAll = [...scripts];
+  const jsOrdered = [...jsAll.filter((u) => sameOrigin(u, origin)), ...jsAll.filter((u) => !sameOrigin(u, origin))].slice(0, 60);
+  log(c(C.gray, `· fetching ${jsOrdered.length} script file(s)`));
+  const fetched = await pool(jsOrdered, args.concurrency, args.delay || 60, async (u) => {
+    const r = await fetchResource(u, { accept: 'application/javascript,*/*', maxBytes: 6 * 1024 * 1024 });
+    return (!r.error && r.statusCode === 200) ? { url: u, text: r.text } : null;
+  });
+  const jsFiles = fetched.filter(Boolean);
+
+  log(c(C.gray, '· harvesting endpoints from client code'));
+  const endpoints = harvestEndpoints(jsFiles, htmlPages.map((p) => ({ url: p.url, html: p.html })));
+
+  let sourcemaps = null;
+  if (args.extractSources || args.deep) {
+    const outSrc = args.out && args.extractSources ? path.join(args.out, 'sources') : null;
+    log(c(C.gray, `· source maps${outSrc ? ' (reconstructing → ' + outSrc + ')' : ''}`));
+    sourcemaps = await reconstructSources(jsFiles, outSrc);
+  }
+
+  const manifestHref = (htmlPages[0] && (/<link\b[^>]*rel=["']manifest["'][^>]*href=["']([^"']+)["']/i.exec(htmlPages[0].html) || [])[1]) || null;
+  log(c(C.gray, '· well-known files'));
+  const wellKnown = await fetchWellKnown(origin, { manifestHref });
+
+  let exposure = null;
+  if (args.checkExposure) { log(c(C.yellow, '· exposure check (authorised use only)')); exposure = await checkExposure(origin); }
+
+  const report = {
+    target, analyzedAt: new Date().toISOString(), mode: 'deep', origin,
+    finalUrl: crawlRes.pages[0] ? crawlRes.pages[0].url : target,
+    robots: { present: robots.present, rules: robots.rules, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
+    crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped, delayMs: crawlRes.delayMs },
+    tech: [...techMap.values()].sort((x, y) => y.confidence - x.confidence),
+    assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },
+    endpoints, sourcemaps, wellKnown, exposure,
+    security: { grade: primary.grade, score: primary.score, findings: primary.findings },
+  };
+
+  // Write artifacts.
+  if (args.out) {
+    fs.mkdirSync(args.out, { recursive: true });
+    fs.writeFileSync(path.join(args.out, 'report.json'), JSON.stringify(report, null, 2));
+    fs.writeFileSync(path.join(args.out, 'report.md'), toMarkdown(report));
+    fs.writeFileSync(path.join(args.out, 'report.html'), toHtml(report));
+    log(c(C.green, `\n✔ Wrote ${path.join(args.out, 'report.html')} (+ .md, .json${args.extractSources ? ', sources/' : ''})`));
+  }
+  emit(report, args, renderDeepSummary(report));
+}
+
+function renderDeepSummary(r) {
+  const L = [];
+  L.push(c(C.bold, `\n╔═ deep recon ${'═'.repeat(46)}`));
+  L.push(c(C.bold, `║ ${r.origin}  —  grade ${r.security.grade} (${r.security.score}/100)`));
+  L.push(c(C.bold, `╚${'═'.repeat(58)}`));
+  L.push(`  ${c(C.gray, 'pages'.padEnd(16))} ${r.crawl.pages.length} crawled (${r.crawl.visited} visited)`);
+  L.push(`  ${c(C.gray, 'technologies'.padEnd(16))} ${r.tech.map((t) => t.name + (t.version ? ' ' + t.version : '')).slice(0, 12).join(', ') || '—'}`);
+  L.push(`  ${c(C.gray, 'scripts'.padEnd(16))} ${r.assets.scripts.length}  ${c(C.gray, 'stylesheets')} ${r.assets.stylesheets.length}`);
+  L.push(`  ${c(C.gray, '3rd-party'.padEnd(16))} ${r.assets.thirdPartyHosts.slice(0, 10).join(', ') || '—'}`);
+  const eps = r.endpoints ? r.endpoints.paths.length + r.endpoints.absolute.length + r.endpoints.websockets.length : 0;
+  L.push(`  ${c(C.gray, 'endpoints'.padEnd(16))} ${eps} found in client code`);
+  if (r.endpoints && r.endpoints.secrets.length) L.push(`  ${c(C.red, 'secrets'.padEnd(16))} ${c(C.red, r.endpoints.secrets.length + ' possible — review report')}`);
+  if (r.sourcemaps) L.push(`  ${c(C.gray, 'source maps'.padEnd(16))} ${r.sourcemaps.maps.length} map(s), ${r.sourcemaps.sourcesFound} source file(s) recovered`);
+  if (r.exposure) { const hits = r.exposure.filter((e) => e.exposed); L.push(`  ${hits.length ? c(C.red, 'exposure'.padEnd(16)) : c(C.gray, 'exposure'.padEnd(16))} ${hits.length ? c(C.red, hits.map((h) => h.path).join(', ')) : 'none'}`); }
+  L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.'));
+  return L.join('\n');
+}
+
+function emit(report, args, humanText) {
+  if (args.json) {
+    const out = JSON.stringify(report, null, 2);
+    if (args.json === '-') { process.stdout.write(out + '\n'); return; }
+    fs.writeFileSync(args.json, out); log(c(C.gray, `JSON written to ${args.json}`));
+  }
+  console.log(humanText);
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help || !args.url) { console.log(usage()); process.exit(args.url ? 0 : 1); }
+  const target = normalizeUrl(args.url);
+  if (args.deep) await runDeep(target, args);
+  else await runSingle(target, args);
+}
+
+if (require.main === module) main().catch((e) => { log(c(C.red, 'fatal: ' + e.message)); process.exit(1); });
+module.exports = { parseArgs, normalizeUrl, analysePage };

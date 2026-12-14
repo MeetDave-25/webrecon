@@ -1,0 +1,111 @@
+# webrecon
+
+A **passive** website reconnaissance and site-reverse-engineering toolkit. Give
+it a URL and it tells you, start to end, how a site is built, where its source
+and data live, and where its security gaps are — using only what the server
+already sends to a browser. Zero dependencies, Node.js ≥ 18.
+
+```
+node index.js https://example.com                         # quick single-page
+node index.js https://example.com --deep --out ./report   # full site report
+```
+
+## What it finds
+
+**How it's built** — web server, language/runtime, CMS, JS frameworks, UI/CSS
+libraries, hosting/CDN, analytics, payments — with confidence and versions.
+
+**Where its source & data come from**
+- Every script, stylesheet, image and third-party origin across the whole site.
+- **API / endpoints** harvested from the actual JS bundles (`/api/...`,
+  `/graphql`, websockets, absolute API URLs).
+- **Original source reconstruction** from publicly-served source maps
+  (`--extract-sources` writes the recovered pre-build tree to disk).
+- **Possible secrets** accidentally shipped in client code (API keys, tokens,
+  JWTs, private keys) — flagged and **redacted**, never exfiltrated.
+- `robots.txt`, XML sitemaps (incl. sitemap-index), and well-known files.
+
+**Security posture** — graded **A–F** from the response: HTTPS/HSTS, CSP,
+clickjacking, MIME-sniffing, Referrer/Permissions policy, cookie flags, CORS,
+version disclosure, mixed content — each with a concrete fix. In `--deep` mode
+every crawled page gets its own grade.
+
+**Exposure check** (`--check-exposure`, off by default) — probes a small, fixed
+set of commonly-misconfigured sensitive paths (`/.git/config`, `/.env`,
+`/.DS_Store`, backup files, …) and reports any that are publicly served. This is
+a defensive audit control — the same check a hosting/CI linter runs against your
+own deploy — **authorised / own-site use only**.
+
+## Output
+
+- Terminal summary (always).
+- `--json <file|->` machine-readable JSON.
+- `--out <dir>` writes a self-contained **`report.html`** (works offline),
+  **`report.md`**, **`report.json`**, and — with `--extract-sources` — a
+  **`sources/`** tree of recovered original files.
+
+## Usage
+
+```
+node index.js <url> [options]
+
+  --deep, --crawl        Crawl the whole origin and build a full report.
+  --out, -o <dir>        Write report.html/.md/.json (+ sources). Implies --deep.
+  --max-pages <n>        Max pages to crawl (default 50).
+  --max-depth <n>        Max link depth (default 3).
+  --extract-sources      Reconstruct original source from exposed .map files.
+  --check-exposure       Probe common misconfig paths. Authorised use only.
+  --delay <ms>           Delay between requests (default: robots crawl-delay or 150ms).
+  --json <file|->        Also emit JSON (- = stdout).
+  --no-color             Disable ANSI colour.
+  -h, --help
+```
+
+```bash
+node index.js https://example.com --deep --extract-sources --check-exposure --out ./report
+```
+
+## Scope & ethics
+
+webrecon is **read-only and passive**. It issues GET requests to published
+resources, follows redirects, honours a timeout and body cap, keeps TLS
+verification on, identifies itself in the User-Agent, **obeys `robots.txt`** and
+the declared crawl-delay, and stays on the starting origin. It performs **no**
+port scanning, directory brute-forcing with wordlists, fuzzing, injection,
+authenticated probing, or exploitation.
+
+> Use it only on sites **you own** or are **explicitly authorised** to assess.
+> Unauthorised scanning or access of third-party systems may be illegal.
+
+It deliberately stops where "analysis" becomes "attack". To confirm actual
+exploitable vulnerabilities (SQLi, XSS, auth bypass), use a dedicated tool such
+as OWASP ZAP or Burp Suite **within an authorised engagement**.
+
+## Architecture
+
+| File | Responsibility |
+|------|----------------|
+| `fetch.js` | GET with redirects, TLS/cookies/body, concurrency pool. |
+| `robots.js` | Parse `robots.txt` + XML sitemaps (with index expansion). |
+| `crawler.js` | Same-origin BFS crawl, robots-aware, polite. |
+| `fingerprints.js` / `detect.js` | Passive signature DB + matcher. |
+| `extract.js` | Per-page source/data map (scripts, endpoints, forms, maps). |
+| `sourcemaps.js` | Recover original source from exposed `.map` files. |
+| `endpoints.js` | Harvest API endpoints + possible secrets from JS. |
+| `wellknown.js` | Well-known files + optional exposure check. |
+| `security.js` | Grade headers/cookies/TLS/CORS into findings + score. |
+| `report.js` | Render Markdown + self-contained HTML. |
+| `index.js` | CLI + orchestration (single / deep). |
+
+Extend detection via `SIGNATURES` in `fingerprints.js`; add checks in
+`analyzeSecurity()` in `security.js`.
+
+## Tests
+
+```bash
+npm test     # end-to-end against local fixture servers; no external network
+```
+
+## License
+
+MIT — see `LICENSE`.
