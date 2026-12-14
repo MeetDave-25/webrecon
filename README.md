@@ -71,6 +71,14 @@ layout skeleton, with placeholder content. Go from recon → a running project y
 own in one command. Clean-room: your structure + a design direction, none of the
 analysed site's content.
 
+**Relationship graph** — every deep scan also writes an interactive
+**`graph.html`**: a self-contained, zero-dependency force-directed map of the
+site with the origin at the centre and its **pages, API endpoints, third-party
+hosts and subdomains** fanning out under labelled hubs. Drag nodes, scroll to
+zoom, pan the canvas, and hover any node for its URL / status / grade. On the
+hosted tool it's the **relationship graph 🕸️** button (and `&format=graph` on
+the API). See the whole attack/trust surface at a glance.
+
 **Change-watch** (`--diff <baseline.json>`) — compares the current scan against a
 saved report and surfaces **what changed**: tech, versions, endpoints,
 subdomains, TLS cert (issuer/expiry/SANs), security grade, headers, and new
@@ -95,8 +103,9 @@ own deploy — **authorised / own-site use only**.
 - Terminal summary (always).
 - `--json <file|->` machine-readable JSON.
 - `--out <dir>` writes a self-contained **`report.html`** (works offline),
-  **`report.md`**, **`report.json`**, and — with `--extract-sources` — a
-  **`sources/`** tree of recovered original files.
+  **`report.md`**, **`report.json`**, an interactive **`graph.html`** (+
+  **`graph.json`**), a **`blueprint/`** folder, and — with `--extract-sources` —
+  a **`sources/`** tree of recovered original files.
 
 ## Usage
 
@@ -104,7 +113,7 @@ own deploy — **authorised / own-site use only**.
 node index.js <url> [options]
 
   --deep, --crawl        Crawl the whole origin and build a full report.
-  --out, -o <dir>        Write report.html/.md/.json (+ sources). Implies --deep.
+  --out, -o <dir>        Write report.html/.md/.json + graph.html (+ sources). Implies --deep.
   --max-pages <n>        Max pages to crawl (default 50).
   --max-depth <n>        Max link depth (default 3).
   --extract-sources      Reconstruct original source from exposed .map files.
@@ -195,6 +204,7 @@ tool used. Learn from sites; don't duplicate them.
 | `wellknown.js` | Well-known files + optional exposure check. |
 | `security.js` | Grade headers/cookies/TLS/CORS into findings + score. |
 | `report.js` | Render Markdown + self-contained HTML. |
+| `graph.js` | Interactive force-directed relationship graph (self-contained HTML). |
 | `index.js` | CLI + orchestration (single / deep). |
 
 Extend detection via `SIGNATURES` in `fingerprints.js`; add checks in

@@ -7,6 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { generateScaffold } = require('./scaffold');
 const { diffReports, renderDiff, renderDiffMarkdown } = require('./diff');
+const { buildGraph, renderGraphHtml } = require('./graph');
 
 let failed = 0;
 const ok = (c, m) => { if (!c) { console.error('FAIL:', m); failed++; } else console.log('ok  -', m); };
@@ -110,8 +111,43 @@ function testCiHelper() {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+function testGraph() {
+  console.log('\n== relationship graph ==');
+  const report = {
+    target: 'https://acme.com/', origin: 'https://acme.com', analyzedAt: '2026-01-01T00:00:00Z',
+    crawl: { pages: [{ url: 'https://acme.com/', status: 200, grade: 'B' }, { url: 'https://acme.com/about', status: 200 }] },
+    endpoints: { paths: ['/api/users', '/api/orders'], absolute: ['https://api.acme.com/v1'], websockets: [] },
+    assets: { thirdPartyHosts: ['www.google-analytics.com', 'js.stripe.com'] },
+    netintel: { certTransparency: { subdomains: ['www.acme.com', 'beta.acme.com', 'mail.acme.com'] } },
+  };
+  const g = buildGraph(report);
+  const byType = (t) => g.nodes.filter((n) => n.type === t);
+  ok(byType('origin').length === 1, 'has a single origin node');
+  ok(byType('page').length === 2, 'adds a node per crawled page');
+  ok(byType('endpoint').length === 3, 'adds a node per endpoint (paths + absolute)');
+  ok(byType('thirdparty').length === 2, 'adds a node per third-party host');
+  ok(byType('subdomain').length === 3, 'adds a node per subdomain');
+  ok(byType('hub').length === 4, 'groups each category under a hub');
+  // every non-origin node is reachable from origin through the link set
+  const adj = new Map(g.nodes.map((n) => [n.id, []]));
+  g.links.forEach((l) => { adj.get(l.source).push(l.target); adj.get(l.target).push(l.source); });
+  const seen = new Set(['origin']); const stack = ['origin'];
+  while (stack.length) { for (const nb of adj.get(stack.pop())) if (!seen.has(nb)) { seen.add(nb); stack.push(nb); } }
+  ok(seen.size === g.nodes.length, 'all nodes are connected to the origin');
+
+  const html = renderGraphHtml(report);
+  ok(/<!DOCTYPE html>/i.test(html) && html.includes('</html>'), 'renderGraphHtml is well-formed HTML');
+  ok(html.includes('<canvas id="c">'), 'embeds the canvas renderer');
+  ok(html.includes('meetdave.tech'), 'graph credits the author');
+  ok(!/<\/script>.*acme/i.test(html.replace(/\n/g, ' ')) || html.includes('\\u003c'), 'escapes < in embedded JSON');
+  const m = /const G = (\{.*?\});\n/s.exec(html);
+  ok(m, 'embeds the graph as parseable JSON');
+  if (m) { const parsed = JSON.parse(m[1].replace(/\\u003c/g, '<')); ok(parsed.nodes.length === g.nodes.length, 'embedded JSON matches the built graph'); }
+}
+
 testScaffold();
 testDiff();
 testCiHelper();
+testGraph();
 console.log(`\n${failed === 0 ? 'ALL PASSED' : failed + ' FAILED'}`);
 process.exit(failed ? 1 : 0);

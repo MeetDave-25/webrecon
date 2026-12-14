@@ -18,6 +18,7 @@ const { gather } = require('./netintel');
 const { extractDesignTokens, tokensCss, buildMarkdown } = require('./blueprint');
 const { snapshot } = require('./snapshot');
 const { generateScaffold } = require('./scaffold');
+const { buildGraph, renderGraphHtml } = require('./graph');
 const { diffReports, renderDiff } = require('./diff');
 const { toMarkdown, toHtml } = require('./report');
 
@@ -79,7 +80,7 @@ Modes:
   --deep, --crawl        Crawl the whole origin and build a full report.
 
 Options:
-  --out, -o <dir>        Write report.html/.md/.json (+ sources) to <dir> (implies --deep).
+  --out, -o <dir>        Write report.html/.md/.json + graph.html (+ sources) to <dir> (implies --deep).
   --max-pages <n>        Max pages to crawl (default 50).
   --max-depth <n>        Max link depth (default 3).
   --extract-sources      Reconstruct original source from exposed .map files (implies --deep).
@@ -331,7 +332,9 @@ async function runDeep(target, args) {
     fs.writeFileSync(path.join(bpDir, 'tokens.json'), JSON.stringify(blueprint, null, 2));
     fs.writeFileSync(path.join(bpDir, 'tokens.css'), tokensCss(blueprint));
     fs.writeFileSync(path.join(bpDir, 'BUILD.md'), buildMarkdown(report, blueprint));
-    log(c(C.green, `\n✔ Wrote ${path.join(args.out, 'report.html')} (+ .md, .json, blueprint/${args.extractSources ? ', sources/' : ''})`));
+    fs.writeFileSync(path.join(args.out, 'graph.html'), renderGraphHtml(report));
+    fs.writeFileSync(path.join(args.out, 'graph.json'), JSON.stringify(buildGraph(report), null, 2));
+    log(c(C.green, `\n✔ Wrote ${path.join(args.out, 'report.html')} (+ .md, .json, graph.html, blueprint/${args.extractSources ? ', sources/' : ''})`));
   }
   if (args.scaffold) {
     const s = generateScaffold(report, args.scaffold);

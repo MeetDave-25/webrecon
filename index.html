@@ -92,13 +92,16 @@ function render(r){
   LAST=r;
   const out=$('#out'); const L=[];
   const hasSubs = r.netintel && r.netintel.certTransparency && r.netintel.certTransparency.available;
-  const api = '/api/scan?url='+encodeURIComponent(r.target)+(r.mode==='deep'?'&deep=1':'')+(hasSubs?'&subs=1':'')+'&format=html';
+  const base = '/api/scan?url='+encodeURIComponent(r.target)+(r.mode==='deep'?'&deep=1':'')+(hasSubs?'&subs=1':'');
+  const api = base+'&format=html';
+  const graphApi = base+'&format=graph';
   L.push(`<div class="card"><div class="gradeline">
     <div class="gbox" style="background:${gColor(r.security.grade)}">${r.security.grade}</div>
     <div><div style="font-size:18px;font-weight:700">Security ${r.security.score}/100</div>
     <div class="muted">${esc(r.finalUrl||r.target)}</div>
     <div style="margin-top:6px"><span class="pill">${r.mode==='deep'?(r.crawl.pages.length+' pages'):'single page'}</span>
       <a class="pill" href="${api}" target="_blank" rel="noopener">open HTML report ↗</a>
+      ${r.mode==='deep'?`<a class="pill" href="${graphApi}" target="_blank" rel="noopener">relationship graph 🕸️</a>`:''}
       <a class="pill" href="javascript:void(0)" onclick="downloadJSON()">download JSON ↓</a></div></div></div></div>`);
 
   // tech

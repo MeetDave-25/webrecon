@@ -1,6 +1,6 @@
 'use strict';
 
-// Vercel serverless function: GET /api/scan?url=<site>[&deep=1][&format=html]
+// Vercel serverless function: GET /api/scan?url=<site>[&deep=1][&subs=1][&format=html|graph]
 // Wraps the passive webrecon engine for browser use. Single-page by default;
 // a capped deep crawl with ?deep=1 (kept small to fit the function timeout).
 //
@@ -27,6 +27,7 @@ const { faviconFingerprint } = require('../favicon');
 const { gather } = require('../netintel');
 const { extractDesignTokens } = require('../blueprint');
 const { toHtml } = require('../report');
+const { renderGraphHtml } = require('../graph');
 
 const DEEP_MAX_PAGES = 12;
 const DEEP_MAX_DEPTH = 2;
@@ -181,6 +182,10 @@ const handler = async (req, res) => {
     if (q.format === 'html') {
       res.setHeader('content-type', 'text/html; charset=utf-8');
       return res.end(toHtml(report));
+    }
+    if (q.format === 'graph') {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      return res.end(renderGraphHtml(report));
     }
     res.setHeader('content-type', 'application/json; charset=utf-8');
     return res.end(JSON.stringify(report));
