@@ -24,6 +24,7 @@ const { harvestEndpoints } = require('../endpoints');
 const { fetchWellKnown } = require('../wellknown');
 const { assessVersions } = require('../vulnhints');
 const { faviconFingerprint } = require('../favicon');
+const { gather } = require('../netintel');
 const { toHtml } = require('../report');
 
 const DEEP_MAX_PAGES = 12;
@@ -89,22 +90,23 @@ function analysePage(res) {
   return { tech, resources, findings, score, grade, scriptUrls };
 }
 
-async function runSingle(u) {
+async function runSingle(u, opts = {}) {
   const res = await fetchWithRedirects(u.href);
   const a = analysePage(res);
   const favicon = await faviconFingerprint(res.text, res.finalUrl);
+  const netintel = await gather(new URL(res.finalUrl).hostname, { subdomains: opts.subdomains });
   return {
     target: u.href, analyzedAt: new Date().toISOString(), mode: 'single',
     finalUrl: res.finalUrl, status: res.statusCode, hops: res.hops, tls: res.tls,
     tech: a.tech, versionRisks: assessVersions(a.tech), resources: a.resources,
-    metadata: a.resources.metadata, favicon, rawHeaders: res.headers,
+    metadata: a.resources.metadata, favicon, netintel, rawHeaders: res.headers,
     assets: { scripts: a.resources.scripts, stylesheets: a.resources.stylesheets, thirdPartyHosts: a.resources.thirdPartyHosts, counts: a.resources.counts },
     endpoints: { paths: a.resources.endpoints, absolute: [], websockets: [], secrets: [] },
     security: { grade: a.grade, score: a.score, findings: a.findings },
   };
 }
 
-async function runDeep(u) {
+async function runDeep(u, opts = {}) {
   const origin = u.origin;
   const robots = await loadRobots(origin);
   const sitemapUrls = robots.parsed.sitemaps.length ? await loadSitemaps(robots.parsed.sitemaps, 200) : [];
@@ -139,6 +141,7 @@ async function runDeep(u) {
   const manifestHref = (htmlPages[0] && (/<link\b[^>]*rel=["']manifest["'][^>]*href=["']([^"']+)["']/i.exec(htmlPages[0].html) || [])[1]) || null;
   const wellKnown = await fetchWellKnown(origin, { manifestHref });
   const favicon = await faviconFingerprint(primary.html || '', primary.url || origin);
+  const netintel = await gather(u.hostname, { subdomains: opts.subdomains });
   const tech = [...techMap.values()].sort((x, y) => y.confidence - x.confidence);
 
   return {
@@ -147,7 +150,7 @@ async function runDeep(u) {
     robots: { present: robots.present, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
     crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped },
     tech, versionRisks: assessVersions(tech),
-    metadata: primary.metadata || null, favicon, rawHeaders: primary.headers || {},
+    metadata: primary.metadata || null, favicon, netintel, rawHeaders: primary.headers || {},
     assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },
     endpoints, sourcemaps, wellKnown, exposure: null,
     security: { grade: primary.grade, score: primary.score, findings: primary.findings },
@@ -164,8 +167,9 @@ const handler = async (req, res) => {
     if (!/^https?:\/\//i.test(target)) target = 'https://' + target;
     const u = await assertPublicUrl(target);
     const deep = q.deep === '1' || q.deep === 'true';
+    const subdomains = q.subs === '1' || q.subs === 'true';
 
-    const report = deep ? await runDeep(u) : await runSingle(u);
+    const report = deep ? await runDeep(u, { subdomains }) : await runSingle(u, { subdomains });
 
     if (q.format === 'html') {
       res.setHeader('content-type', 'text/html; charset=utf-8');

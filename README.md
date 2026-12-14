@@ -46,6 +46,12 @@ Twitter cards, and schema.org structured-data types.
 
 **Response headers** — the full raw header set, for manual inspection.
 
+**Network & infrastructure** — DNS records (A/AAAA/MX/NS/TXT/CNAME) + reverse
+PTR (where it's hosted), the server's **TLS certificate** (issuer, expiry,
+SHA-256 fingerprint, and the **Subject Alternative Names** that reveal sibling
+hostnames), and **subdomain discovery** from **crt.sh** Certificate Transparency
+logs (`--subdomains`) — a passive map of the target's wider footprint.
+
 **Exposure check** (`--check-exposure`, off by default) — probes a small, fixed
 set of commonly-misconfigured sensitive paths (`/.git/config`, `/.env`,
 `/.DS_Store`, backup files, …) and reports any that are publicly served. This is
@@ -71,6 +77,7 @@ node index.js <url> [options]
   --max-depth <n>        Max link depth (default 3).
   --extract-sources      Reconstruct original source from exposed .map files.
   --check-exposure       Probe common misconfig paths. Authorised use only.
+  --subdomains           Enumerate subdomains from crt.sh Certificate Transparency logs.
   --delay <ms>           Delay between requests (default: robots crawl-delay or 150ms).
   --json <file|->        Also emit JSON (- = stdout).
   --no-color             Disable ANSI colour.
@@ -121,6 +128,16 @@ It deliberately stops where "analysis" becomes "attack". To confirm actual
 exploitable vulnerabilities (SQLi, XSS, auth bypass), use a dedicated tool such
 as OWASP ZAP or Burp Suite **within an authorised engagement**.
 
+### "Can it copy a whole website 1:1?"
+
+webrecon tells you *how* a site is built — stack, structure, assets, endpoints,
+and (where source maps are exposed) real source. That's ideal for **auditing or
+migrating your own site**, or for **learning techniques to build your own
+original site**. It is **not** a tool for cloning someone else's site to
+republish as your own: a site's design, copy, images, and code are protected by
+copyright/trademark, and reproducing them 1:1 is infringement regardless of the
+tool used. Learn from sites; don't duplicate them.
+
 ## Architecture
 
 | File | Responsibility |
@@ -134,6 +151,7 @@ as OWASP ZAP or Burp Suite **within an authorised engagement**.
 | `endpoints.js` | Harvest API endpoints + possible secrets from JS. |
 | `vulnhints.js` | Flag EOL / known-vulnerable tech versions. |
 | `favicon.js` | Favicon fingerprint (mmh3, Shodan-style). |
+| `netintel.js` | DNS/PTR, TLS certificate, crt.sh subdomain discovery. |
 | `wellknown.js` | Well-known files + optional exposure check. |
 | `security.js` | Grade headers/cookies/TLS/CORS into findings + score. |
 | `report.js` | Render Markdown + self-contained HTML. |

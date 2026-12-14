@@ -59,6 +59,25 @@ function toMarkdown(r) {
     if (md.structuredData && md.structuredData.length) L.push(`- **Structured data:** ${md.structuredData.join(', ')}`);
   }
 
+  if (r.netintel) {
+    const n = r.netintel;
+    L.push(`\n## Network & infrastructure`);
+    if (n.dns && n.dns.records) {
+      for (const [k, v] of Object.entries(n.dns.records)) if (v && v.length) L.push(`- **${k}:** ${v.join(', ')}`);
+      for (const [ip, ptr] of Object.entries(n.dns.reverse || {})) L.push(`- **PTR ${ip}:** ${ptr.join(', ')}`);
+    }
+    if (n.tls) {
+      L.push(`\n### TLS certificate`);
+      L.push(`- **Issuer:** ${n.tls.issuer || '—'} · **Expires:** ${n.tls.validTo || '—'}${n.tls.daysRemaining != null ? ` (${n.tls.daysRemaining}d)` : ''}`);
+      if (n.tls.san && n.tls.san.length) L.push(`- **SANs:** ${n.tls.san.join(', ')}`);
+      if (n.tls.fingerprint256) L.push(`- **SHA-256 fp:** \`${n.tls.fingerprint256}\``);
+    }
+    if (n.certTransparency && n.certTransparency.available) {
+      L.push(`\n### Subdomains (crt.sh — ${n.certTransparency.subdomains.length})`);
+      for (const s of n.certTransparency.subdomains) L.push(`- ${s}`);
+    }
+  }
+
   if (r.crawl) {
     L.push(`\n## Pages`);
     L.push('| # | Status | Grade | Title | URL |');
@@ -177,6 +196,22 @@ function toHtml(r) {
     ${(r.metadata.structuredData || []).length ? `<tr><th>Structured data</th><td>${esc(r.metadata.structuredData.join(', '))}</td></tr>` : ''}
     </table></section>` : '';
 
+  const netBlock = r.netintel ? (() => {
+    const n = r.netintel;
+    const dnsRows = n.dns && n.dns.records ? Object.entries(n.dns.records).filter(([, v]) => v && v.length)
+      .map(([k, v]) => `<tr><th>${esc(k)}</th><td><code>${v.map(esc).join('</code><code>')}</code></td></tr>`).join('') : '';
+    const ptrRows = n.dns && n.dns.reverse ? Object.entries(n.dns.reverse)
+      .map(([ip, ptr]) => `<tr><th>PTR ${esc(ip)}</th><td>${esc(ptr.join(', '))}</td></tr>`).join('') : '';
+    const tlsRows = n.tls ? `<tr><th>Issuer</th><td>${esc(n.tls.issuer || '—')}</td></tr>
+      <tr><th>Expires</th><td>${esc(n.tls.validTo || '—')}${n.tls.daysRemaining != null ? ` (${n.tls.daysRemaining}d)` : ''}</td></tr>
+      ${n.tls.san && n.tls.san.length ? `<tr><th>SANs</th><td>${n.tls.san.map((s) => `<code>${esc(s)}</code>`).join('')}</td></tr>` : ''}
+      ${n.tls.fingerprint256 ? `<tr><th>SHA-256</th><td><code>${esc(n.tls.fingerprint256)}</code></td></tr>` : ''}` : '';
+    const subs = (n.certTransparency && n.certTransparency.available) ? `<h4 style="margin-top:14px">Subdomains — crt.sh (${n.certTransparency.subdomains.length})</h4><div>${
+      n.certTransparency.subdomains.map((s) => `<code>${esc(s)}</code>`).join('')}</div>` : '';
+    return `<section><h2>Network &amp; infrastructure</h2>
+      <table>${dnsRows}${ptrRows}${tlsRows}</table>${subs}</section>`;
+  })() : '';
+
   const headersBlock = (r.rawHeaders && Object.keys(r.rawHeaders).length) ? `<section><h2>Response headers</h2><table>${
     Object.entries(r.rawHeaders).map(([k, v]) => `<tr><th>${esc(k)}</th><td><code>${esc(Array.isArray(v) ? v.join(', ') : v)}</code></td></tr>`).join('')
   }</table></section>` : '';
@@ -227,6 +262,7 @@ a{color:#93c5fd}
   ${riskBlock}
   ${faviconBlock}
   ${metaBlock}
+  ${netBlock}
   ${r.crawl ? `<section><h2>Pages (${r.crawl.pages.length})</h2><table><tr><th>#</th><th>Status</th><th>Grade</th><th>Title</th><th>URL</th></tr>${pagesRows}</table></section>` : ''}
   <section><h2>Source &amp; data map</h2>
     <p class="muted">${r.assets.scripts.length} scripts · ${r.assets.stylesheets.length} stylesheets · third-party: ${esc(r.assets.thirdPartyHosts.join(', ') || '—')}</p></section>

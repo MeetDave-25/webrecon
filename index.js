@@ -14,6 +14,7 @@ const { harvestEndpoints } = require('./endpoints');
 const { fetchWellKnown, checkExposure } = require('./wellknown');
 const { assessVersions } = require('./vulnhints');
 const { faviconFingerprint } = require('./favicon');
+const { gather } = require('./netintel');
 const { toMarkdown, toHtml } = require('./report');
 
 // ---------------------------------------------------------------------------
@@ -37,7 +38,7 @@ const log = (s = '') => process.stderr.write(s + '\n');
 
 function parseArgs(argv) {
   const a = { url: null, json: null, deep: false, out: null, maxPages: 50, maxDepth: 3,
-    extractSources: false, checkExposure: false, delay: null, concurrency: 6, help: false };
+    extractSources: false, checkExposure: false, subdomains: false, delay: null, concurrency: 6, help: false };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
     const next = () => argv[++i];
@@ -48,6 +49,7 @@ function parseArgs(argv) {
     else if (x === '--max-depth') a.maxDepth = parseInt(next(), 10) || 3;
     else if (x === '--extract-sources') { a.extractSources = true; a.deep = true; }
     else if (x === '--check-exposure') { a.checkExposure = true; a.deep = true; }
+    else if (x === '--subdomains') a.subdomains = true;
     else if (x === '--delay') a.delay = parseInt(next(), 10);
     else if (x === '--concurrency') a.concurrency = parseInt(next(), 10) || 6;
     else if (x === '--no-color') COLOR = false;
@@ -74,6 +76,7 @@ Options:
   --extract-sources      Reconstruct original source from exposed .map files (implies --deep).
   --check-exposure       Probe a small fixed set of common misconfig paths (.git/.env/…).
                          Authorised / own-site use only. OFF by default.
+  --subdomains           Enumerate subdomains from crt.sh Certificate Transparency logs.
   --delay <ms>           Delay between requests (default: robots crawl-delay or 150ms).
   --json <file|->        Also write machine-readable JSON (- = stdout).
   --no-color             Disable ANSI colour.
@@ -145,6 +148,27 @@ function renderSingle(report) {
     kv('mmh3', String(report.favicon.mmh3));
     kv('shodan', report.favicon.shodan);
   }
+  if (report.netintel) {
+    const n = report.netintel;
+    h('Network & infrastructure');
+    if (n.dns && n.dns.records) {
+      if (n.dns.records.A && n.dns.records.A.length) kv('A', n.dns.records.A.join(', '));
+      if (n.dns.records.AAAA && n.dns.records.AAAA.length) kv('AAAA', n.dns.records.AAAA.join(', '));
+      if (n.dns.records.NS && n.dns.records.NS.length) kv('NS', n.dns.records.NS.join(', '));
+      if (n.dns.records.MX && n.dns.records.MX.length) kv('MX', n.dns.records.MX.join(', '));
+      for (const [ip, ptr] of Object.entries(n.dns.reverse || {})) kv('PTR ' + ip, ptr.join(', '));
+    }
+    if (n.tls) {
+      kv('cert issuer', n.tls.issuer || '—');
+      kv('cert expires', `${n.tls.validTo || '—'}${n.tls.daysRemaining != null ? ` (${n.tls.daysRemaining}d)` : ''}`);
+      if (n.tls.san && n.tls.san.length) kv('cert SANs', n.tls.san.slice(0, 12).join(', ') + (n.tls.san.length > 12 ? ` …+${n.tls.san.length - 12}` : ''));
+    }
+    if (n.certTransparency && n.certTransparency.available) {
+      L.push(`  ${c(C.gray, 'subdomains'.padEnd(14))} ${c(C.cyan, n.certTransparency.subdomains.length + ' from crt.sh')}`);
+      for (const s of n.certTransparency.subdomains.slice(0, 30)) L.push(`    ${c(C.blue, s)}`);
+      if (n.certTransparency.subdomains.length > 30) L.push(c(C.gray, `    …and ${n.certTransparency.subdomains.length - 30} more`));
+    }
+  }
   h('Source & data map');
   kv('scripts', String(report.resources.counts.scripts));
   kv('stylesheets', String(report.resources.stylesheets.length));
@@ -180,11 +204,12 @@ async function runSingle(target, args) {
   catch (err) { log(c(C.red, `error fetching ${target}: ${err.message}`)); process.exit(2); }
   const a = analysePage(res);
   const favicon = await faviconFingerprint(res.text, res.finalUrl);
+  const netintel = await gather(new URL(res.finalUrl).hostname, { subdomains: args.subdomains });
   const report = {
     target, analyzedAt: new Date().toISOString(), mode: 'single',
     finalUrl: res.finalUrl, status: res.statusCode, hops: res.hops, tls: res.tls,
     tech: a.tech, versionRisks: assessVersions(a.tech), resources: a.resources,
-    metadata: a.resources.metadata, favicon, rawHeaders: res.headers,
+    metadata: a.resources.metadata, favicon, netintel, rawHeaders: res.headers,
     security: { grade: a.grade, score: a.score, findings: a.findings },
   };
   emit(report, args, renderSingle(report));
@@ -255,6 +280,8 @@ async function runDeep(target, args) {
 
   log(c(C.gray, '· favicon fingerprint'));
   const favicon = await faviconFingerprint(primary.html || '', primary.url || origin);
+  log(c(C.gray, `· network intel (DNS, TLS${args.subdomains ? ', crt.sh subdomains' : ''})`));
+  const netintel = await gather(new URL(origin).hostname, { subdomains: args.subdomains });
   const tech = [...techMap.values()].sort((x, y) => y.confidence - x.confidence);
 
   const report = {
@@ -263,7 +290,7 @@ async function runDeep(target, args) {
     robots: { present: robots.present, rules: robots.rules, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
     crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped, delayMs: crawlRes.delayMs },
     tech, versionRisks: assessVersions(tech),
-    metadata: primary.metadata || null, favicon, rawHeaders: primary.headers || {},
+    metadata: primary.metadata || null, favicon, netintel, rawHeaders: primary.headers || {},
     assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },
     endpoints, sourcemaps, wellKnown, exposure,
     security: { grade: primary.grade, score: primary.score, findings: primary.findings },
@@ -294,6 +321,9 @@ function renderDeepSummary(r) {
   if (r.endpoints && r.endpoints.secrets.length) L.push(`  ${c(C.red, 'secrets'.padEnd(16))} ${c(C.red, r.endpoints.secrets.length + ' possible — review report')}`);
   if (r.versionRisks && r.versionRisks.length) L.push(`  ${c(C.yellow, 'version risks'.padEnd(16))} ${c(C.yellow, r.versionRisks.map((v) => v.tech + (v.version ? ' ' + v.version : '')).join(', '))}`);
   if (r.favicon && r.favicon.available) L.push(`  ${c(C.gray, 'favicon mmh3'.padEnd(16))} ${r.favicon.mmh3}  ${c(C.gray, r.favicon.shodan)}`);
+  if (r.netintel && r.netintel.dns && r.netintel.dns.records && r.netintel.dns.records.A && r.netintel.dns.records.A.length) L.push(`  ${c(C.gray, 'ip (A)'.padEnd(16))} ${r.netintel.dns.records.A.join(', ')}`);
+  if (r.netintel && r.netintel.tls) L.push(`  ${c(C.gray, 'cert'.padEnd(16))} ${r.netintel.tls.issuer || '—'}${r.netintel.tls.daysRemaining != null ? c(C.gray, ` · ${r.netintel.tls.daysRemaining}d left`) : ''}${r.netintel.tls.san ? c(C.gray, ` · ${r.netintel.tls.san.length} SAN`) : ''}`);
+  if (r.netintel && r.netintel.certTransparency && r.netintel.certTransparency.available) L.push(`  ${c(C.gray, 'subdomains'.padEnd(16))} ${c(C.cyan, r.netintel.certTransparency.subdomains.length + ' from crt.sh')}`);
   if (r.sourcemaps) L.push(`  ${c(C.gray, 'source maps'.padEnd(16))} ${r.sourcemaps.maps.length} map(s), ${r.sourcemaps.sourcesFound} source file(s) recovered`);
   if (r.exposure) { const hits = r.exposure.filter((e) => e.exposed); L.push(`  ${hits.length ? c(C.red, 'exposure'.padEnd(16)) : c(C.gray, 'exposure'.padEnd(16))} ${hits.length ? c(C.red, hits.map((h) => h.path).join(', ')) : 'none'}`); }
   L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.') + '\n' + c(C.gray, '  webrecon — made by Meet Dave · https://meetdave.tech'));
