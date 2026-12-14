@@ -3,6 +3,7 @@
 // Tests for the serverless layer: SSRF guard + analysis path + handler.
 const http = require('node:http');
 const { _test } = require('./api/scan');
+const { fetchWithRedirects, setSsrfGuard } = require('./fetch');
 
 let failed = 0;
 const ok = (c, m) => { if (!c) { console.error('FAIL:', m); failed++; } else console.log('ok  -', m); };
@@ -45,6 +46,36 @@ function server() {
   ok(r.tech.some((t) => t.name === 'WordPress'), 'detects tech via engine');
   ok(r.security && typeof r.security.score === 'number', 'includes security score');
   ok(Array.isArray(r.security.findings) && r.security.findings.length > 0, 'includes findings');
+
+  console.log('\n== ssrf: redirect + connect-time guard ==');
+  const { assertHopHost, safeLookup } = _test;
+  // assertHopHost (per-hop, synchronous).
+  const hopThrows = (urlStr) => { try { assertHopHost(new URL(urlStr)); return false; } catch { return true; } };
+  ok(hopThrows('http://localhost/'), 'hop guard refuses localhost');
+  ok(hopThrows('http://127.0.0.1:9000/'), 'hop guard refuses private IP literal');
+  ok(hopThrows('http://x.internal/'), 'hop guard refuses *.internal');
+  ok(hopThrows('file:///etc/passwd'), 'hop guard refuses non-http scheme');
+  ok(!hopThrows('https://example.com/'), 'hop guard allows a public host');
+
+  // safeLookup (connect-time) rejects a private resolution, allows a public IP.
+  const lk = (ip) => new Promise((r) => safeLookup(ip, {}, (e, a) => r(e ? 'blocked' : 'allowed ' + a)));
+  ok((await lk('127.0.0.1')) === 'blocked', 'safeLookup blocks a private resolution (rebinding defence)');
+  ok(/^allowed /.test(await lk('93.184.216.34')), 'safeLookup allows a public resolution');
+
+  // A page that 302s into an internal host must not be followed.
+  let internalHit = false;
+  const internal = http.createServer((_q, s) => { internalHit = true; s.end('SECRET'); });
+  await new Promise((r) => internal.listen(0, '127.0.0.1', r));
+  const internalPort = internal.address().port;
+  const redirector = http.createServer((_q, s) => { s.writeHead(302, { location: `http://127.0.0.1:${internalPort}/` }); s.end(); });
+  await new Promise((r) => redirector.listen(0, '127.0.0.1', r));
+  const pubPort = redirector.address().port;
+  setSsrfGuard({ validateHost: (u) => { if (String(u.port) === String(internalPort)) { const e = new Error('SSRF blocked'); e.status = 403; throw e; } } });
+  let blocked = false;
+  try { await fetchWithRedirects(`http://127.0.0.1:${pubPort}/`); } catch (e) { blocked = /SSRF/.test(e.message); }
+  setSsrfGuard(null);
+  internal.close(); redirector.close();
+  ok(blocked && !internalHit, 'redirect into an internal host is refused, never connected');
 
   console.log('\n== handler rejects SSRF over HTTP ==');
   const handler = require('./api/scan');

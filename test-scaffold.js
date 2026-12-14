@@ -143,6 +143,20 @@ function testGraph() {
   const m = /const G = (\{.*?\});\n/s.exec(html);
   ok(m, 'embeds the graph as parseable JSON');
   if (m) { const parsed = JSON.parse(m[1].replace(/\\u003c/g, '<')); ok(parsed.nodes.length === g.nodes.length, 'embedded JSON matches the built graph'); }
+
+  // XSS hardening: untrusted node data must not break out or reach innerHTML raw.
+  const evil = {
+    target: 'https://evil.test/', origin: '<script>alert(1)</script>', analyzedAt: '2026-01-01T00:00:00Z',
+    crawl: { pages: [{ url: 'https://evil.test/', status: 200 }] },
+    endpoints: { paths: ['/x"><img src=x onerror=alert(1)>'], absolute: [], websockets: [] },
+    assets: { thirdPartyHosts: [] }, netintel: { certTransparency: { subdomains: [] } },
+  };
+  const eh = renderGraphHtml(evil);
+  ok(!eh.includes('<script>alert(1)</script>'), 'malicious origin never appears unescaped in the page');
+  ok(!eh.includes('<img'), 'malicious endpoint cannot form an <img> tag (its < is escaped)');
+  ok(eh.includes('\\u003cscript'), 'origin < is escaped inside the embedded JSON');
+  ok(/function esc\(/.test(eh) && /function tipFor\(/.test(eh), 'ships a client-side escaper used for tooltips');
+  ok(/tip\.innerHTML=tipFor\(hover\)/.test(eh), 'tooltip sink goes through tipFor (not raw concatenation)');
 }
 
 testScaffold();

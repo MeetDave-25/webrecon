@@ -13,7 +13,7 @@
 const dns = require('node:dns').promises;
 const net = require('node:net');
 
-const { fetchWithRedirects, fetchResource, pool } = require('../fetch');
+const { fetchWithRedirects, fetchResource, pool, setSsrfGuard } = require('../fetch');
 const { detectTech } = require('../detect');
 const { extractResources } = require('../extract');
 const { analyzeSecurity, scoreFindings } = require('../security');
@@ -70,6 +70,37 @@ async function assertPublicUrl(urlStr) {
 }
 
 function httpErr(status, message) { const e = new Error(message); e.status = status; return e; }
+
+// Per-hop guard (sync): rejects obvious internal targets before connecting.
+// DNS-resolved private addresses are caught by safeLookup at connect time.
+function assertHopHost(u) {
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw httpErr(400, `Refusing non-http(s) scheme: ${u.protocol}`);
+  const host = u.hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) throw httpErr(403, `Refusing internal host: ${host}`);
+  if (net.isIP(host) && ipIsPrivate(host)) throw httpErr(403, `Refusing private/internal address: ${host}`);
+}
+
+// Connect-time DNS guard: rejects the socket if the host resolves to a private
+// address. Runs on every hop, so it also defeats DNS-rebinding (the name may
+// have passed an earlier check, but the address used to connect is re-vetted).
+function safeLookup(hostname, options, cb) {
+  if (typeof options === 'function') { cb = options; options = {}; }
+  // Note: `dns` here is the promises API, so use .then/.catch (a callback arg
+  // would be ignored and the connection would hang).
+  dns.lookup(hostname, { ...options, all: true }).then((addresses) => {
+    const list = Array.isArray(addresses) ? addresses : [addresses];
+    for (const a of list) {
+      if (ipIsPrivate(a.address)) return cb(httpErr(403, `SSRF blocked: ${hostname} resolves to private ${a.address}`));
+    }
+    if (options && options.all) return cb(null, list);
+    const first = list[0];
+    return cb(null, first.address, first.family);
+  }).catch((err) => cb(err));
+}
+
+// The guard object installed by the HTTP handler (see below). Exposed so the
+// handler and the test suite reference exactly the same policy.
+const SSRF_GUARD = { validateHost: assertHopHost, lookup: safeLookup };
 
 // ----------------------------------------------------------------- analysis
 function scriptUrlsFromHtml(html, baseUrl) {
@@ -168,6 +199,9 @@ async function runDeep(u, opts = {}) {
 const handler = async (req, res) => {
   res.setHeader('access-control-allow-origin', '*');
   res.setHeader('cache-control', 'no-store');
+  // Force every fetch this request triggers (pages, redirects, scripts, CSS,
+  // favicons, source maps, well-known files) through the SSRF guard.
+  setSsrfGuard(SSRF_GUARD);
   try {
     const q = req.query || Object.fromEntries(new URL(req.url, 'http://x').searchParams);
     let target = (q.url || '').trim();
@@ -199,4 +233,4 @@ const handler = async (req, res) => {
 
 module.exports = handler;
 // Internal hooks for the test suite (not part of the public HTTP surface).
-module.exports._test = { ipIsPrivate, assertPublicUrl, runSingle, runDeep };
+module.exports._test = { ipIsPrivate, assertPublicUrl, assertHopHost, safeLookup, runSingle, runDeep };

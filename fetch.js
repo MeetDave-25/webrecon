@@ -15,6 +15,15 @@ const MAX_REDIRECTS = 5;
 const DEFAULT_TIMEOUT = 15000;
 const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 
+// Optional process-wide SSRF guard. The hosted serverless entry installs one so
+// that EVERY fetch — pages, redirects, scripts, CSS, favicons, source maps,
+// well-known files — is forced through it, without each module having to opt in.
+// Left unset for the local CLI, where scanning an internal/own host is allowed.
+//   guard.validateHost(urlObj)  -> throw to reject a hop before connecting
+//   guard.lookup(host, opts, cb) -> custom DNS that rejects private addresses
+let ssrfGuard = null;
+function setSsrfGuard(g) { ssrfGuard = g; }
+
 function requestOnce(urlStr, opts = {}) {
   const url = new URL(urlStr);
   const mod = url.protocol === 'https:' ? https : http;
@@ -31,6 +40,10 @@ function requestOnce(urlStr, opts = {}) {
           'accept-language': 'en-US,en;q=0.9',
         },
         timeout,
+        // Optional SSRF guard: a custom DNS lookup that rejects the connection
+        // at resolve time if the host maps to a private/internal address. This
+        // runs for every hop (including redirects), closing DNS-rebinding too.
+        ...(() => { const lu = opts.lookup || (ssrfGuard && ssrfGuard.lookup); return lu ? { lookup: lu } : {}; })(),
       },
       (res) => {
         const chunks = [];
@@ -86,13 +99,20 @@ function requestOnce(urlStr, opts = {}) {
 async function fetchWithRedirects(startUrl, opts = {}) {
   const hops = [];
   let current = startUrl;
+  const validateHost = opts.validateHost || (ssrfGuard && ssrfGuard.validateHost);
   for (let i = 0; i <= MAX_REDIRECTS; i++) {
+    // Re-validate every hop's host. Without this, a public page could 302 the
+    // fetcher into localhost / cloud-metadata / a private network (SSRF).
+    if (validateHost) await validateHost(new URL(current));
     const res = await requestOnce(current, opts);
     hops.push({ url: current, status: res.statusCode, location: res.headers.location || null });
     if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-      const next = new URL(res.headers.location, current).href;
-      if (next === current) break;
-      current = next;
+      const next = new URL(res.headers.location, current);
+      if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+        throw new Error(`refusing redirect to non-http(s) scheme: ${next.protocol}`);
+      }
+      if (next.href === current) break;
+      current = next.href;
       continue;
     }
     return { ...res, hops };
@@ -125,4 +145,4 @@ async function pool(items, limit, delayMs, worker) {
   return results;
 }
 
-module.exports = { fetchWithRedirects, fetchResource, pool, USER_AGENT };
+module.exports = { fetchWithRedirects, fetchResource, pool, USER_AGENT, setSsrfGuard };

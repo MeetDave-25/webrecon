@@ -157,6 +157,15 @@ Hosted-safety notes: the API **refuses internal/private hosts** (SSRF guard),
 caps the deep crawl to ~12 pages to fit the function timeout, and **omits the
 `--check-exposure` probe** (that stays CLI-only). Still fully passive.
 
+The SSRF guard runs on **every hop and every sub-resource**, not just the first
+URL: redirects, scripts, CSS, favicons, source maps and well-known files are all
+re-validated, and a custom connect-time DNS lookup rejects any name that resolves
+to a private address (defeating redirect-bypass and DNS-rebinding). The
+interactive `graph.html` escapes all scanned-site data (node labels, URLs,
+hostnames) before it reaches the DOM, so a crafted target can't inject markup
+into the viewer's page. See [`SECURITY.md`](SECURITY.md) for the audit, PoCs and
+regression tests.
+
 ## Scope & ethics
 
 webrecon is **read-only and passive**. It issues GET requests to published

@@ -58,10 +58,17 @@ function buildGraph(report) {
   return { nodes, links, origin, generatedAt: report.analyzedAt || new Date().toISOString() };
 }
 
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 function renderGraphHtml(report) {
   const g = buildGraph(report);
-  const data = JSON.stringify(g).replace(/</g, '\\u003c');
-  const title = hostOf(g.origin);
+  // Escape '<' so no node value can break out of the <script> that holds the
+  // graph JSON (e.g. a "</script>" inside an endpoint or hostname).
+  const data = JSON.stringify(g).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4,'0'));
+  const title = escHtml(hostOf(g.origin));
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -89,6 +96,10 @@ a{color:#93c5fd}
 <div class="hint">drag nodes · scroll to zoom · drag canvas to pan<br>webrecon — made by <a href="https://meetdave.tech" target="_blank" rel="noopener">Meet Dave</a></div>
 <script>
 const G = ${data};
+// Node labels/URLs come from the scanned (untrusted) site — escape before any
+// innerHTML so a crafted endpoint/host can't inject markup into this page.
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+function tipFor(n){ var d=n.meta.url||n.meta.ref||n.meta.host||n.label; var x=n.meta.status?(' · '+esc(n.meta.status)+(n.meta.grade?' · '+esc(n.meta.grade):'')):''; return '<b>'+esc(n.type)+'</b><br>'+esc(d)+x; }
 const COLORS = { origin:'#f59e0b', hub:'#64748b', page:'#3b82f6', endpoint:'#a855f7', thirdparty:'#ef4444', subdomain:'#10b981' };
 const SIZE = { origin:16, hub:10, page:6, endpoint:5, thirdparty:6, subdomain:5 };
 const cv = document.getElementById('c'), ctx = cv.getContext('2d');
@@ -147,7 +158,7 @@ cv.addEventListener('mousemove',e=>{
   else if(panning){ panX+=mx-px; panY+=my-py; px=mx; py=my; }
   else { hover=pick(mx,my); const tip=document.getElementById('tip');
     if(hover){ tip.style.display='block'; tip.style.left=(mx+12)+'px'; tip.style.top=(my+12)+'px';
-      tip.innerHTML='<b>'+hover.type+'</b><br>'+(hover.meta.url||hover.meta.ref||hover.meta.host||hover.label)+(hover.meta.status?(' · '+hover.meta.status+(hover.meta.grade?' · '+hover.meta.grade:'')):''); }
+      tip.innerHTML=tipFor(hover); }
     else tip.style.display='none'; }
 });
 cv.addEventListener('mousedown',e=>{ const n=pick(e.clientX,e.clientY);
