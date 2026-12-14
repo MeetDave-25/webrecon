@@ -62,7 +62,24 @@ async function testSingle() {
   ok(r.security.findings.find((f) => f.id === 'csp' && f.status === 'fail'), 'flags missing CSP');
   ok(r.security.findings.find((f) => f.id === 'cors' && f.status === 'fail'), 'flags bad CORS');
   ok(r.security.score < 70, `low posture score (${r.security.score})`);
+  ok(r.versionRisks && r.versionRisks.some((v) => v.tech === 'PHP'), 'version risks flag EOL PHP 7.4.3');
+  ok(!r.versionRisks.some((v) => v.tech === 'jQuery'), 'jQuery 3.6.0 not flagged (>=3.5.0)');
+  ok(r.metadata && typeof r.metadata === 'object', 'includes page metadata object');
+  ok(r.favicon && (r.favicon.available === false || typeof r.favicon.mmh3 === 'number'), 'computes favicon fingerprint');
   srv.close();
+}
+
+function testUnits() {
+  console.log('\n== unit: mmh3 + version compare ==');
+  const { mmh3_x86_32, hashFaviconBuffer } = require('./favicon');
+  const { assessVersions, cmp } = require('./vulnhints');
+  ok(mmh3_x86_32(Buffer.from(''), 0) === 0, 'mmh3 of empty buffer is 0 (known vector)');
+  ok(mmh3_x86_32(Buffer.from('abc'), 0) === mmh3_x86_32(Buffer.from('abc'), 0), 'mmh3 is deterministic');
+  ok(typeof hashFaviconBuffer(Buffer.from([1, 2, 3, 4, 5])) === 'number', 'favicon hash returns a number');
+  ok(cmp('1.2.0', '1.10.0') < 0, 'version compare is numeric, not lexical');
+  const risks = assessVersions([{ name: 'jQuery', version: '1.8.0' }, { name: 'Bootstrap', version: '3.0.0' }]);
+  ok(risks.some((v) => v.tech === 'jQuery' && v.severity === 'high'), 'old jQuery flagged high');
+  ok(risks.some((v) => v.tech === 'Bootstrap'), 'old Bootstrap flagged');
 }
 
 // ------------------------------------------------------------------- deep
@@ -126,10 +143,15 @@ async function testDeep() {
   ok(r.wellKnown.some((w) => w.path === '/robots.txt' && w.status === 200), 'reports robots.txt');
   ok(r.robots.sitemaps.length >= 1, 'parses sitemap reference from robots.txt');
 
+  ok(r.metadata && r.metadata.title === 'Home', 'captures homepage metadata (title)');
+  ok(r.favicon && typeof r.favicon === 'object', 'includes favicon result object');
+  ok(r.rawHeaders && typeof r.rawHeaders === 'object', 'includes raw response headers');
+
   ok(fs.existsSync(path.join(out, 'report.html')), 'writes report.html');
   ok(fs.existsSync(path.join(out, 'report.md')), 'writes report.md');
   const html = fs.readFileSync(path.join(out, 'report.html'), 'utf8');
   ok(/<!DOCTYPE html>/i.test(html) && html.includes('Passive analysis'), 'HTML report is well-formed');
+  ok(html.includes('Meet Dave') && html.includes('meetdave.tech'), 'report credits author + portfolio');
 
   fs.rmSync(out, { recursive: true, force: true });
   srv.close();
@@ -137,6 +159,7 @@ async function testDeep() {
 
 (async () => {
   await testSingle();
+  testUnits();
   await testDeep();
   console.log(`\n${failed === 0 ? 'ALL PASSED' : failed + ' FAILED'}`);
   process.exit(failed ? 1 : 0);

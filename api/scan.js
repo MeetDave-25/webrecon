@@ -22,6 +22,8 @@ const { crawl, sameOrigin } = require('../crawler');
 const { reconstructSources } = require('../sourcemaps');
 const { harvestEndpoints } = require('../endpoints');
 const { fetchWellKnown } = require('../wellknown');
+const { assessVersions } = require('../vulnhints');
+const { faviconFingerprint } = require('../favicon');
 const { toHtml } = require('../report');
 
 const DEEP_MAX_PAGES = 12;
@@ -90,10 +92,12 @@ function analysePage(res) {
 async function runSingle(u) {
   const res = await fetchWithRedirects(u.href);
   const a = analysePage(res);
+  const favicon = await faviconFingerprint(res.text, res.finalUrl);
   return {
     target: u.href, analyzedAt: new Date().toISOString(), mode: 'single',
     finalUrl: res.finalUrl, status: res.statusCode, hops: res.hops, tls: res.tls,
-    tech: a.tech, resources: a.resources,
+    tech: a.tech, versionRisks: assessVersions(a.tech), resources: a.resources,
+    metadata: a.resources.metadata, favicon, rawHeaders: res.headers,
     assets: { scripts: a.resources.scripts, stylesheets: a.resources.stylesheets, thirdPartyHosts: a.resources.thirdPartyHosts, counts: a.resources.counts },
     endpoints: { paths: a.resources.endpoints, absolute: [], websockets: [], secrets: [] },
     security: { grade: a.grade, score: a.score, findings: a.findings },
@@ -114,7 +118,7 @@ async function runDeep(u) {
   for (const p of htmlPages) {
     const a = analysePage(p);
     p.grade = a.grade; p.score = a.score;
-    if (!primary) primary = { findings: a.findings, grade: a.grade, score: a.score };
+    if (!primary) primary = { findings: a.findings, grade: a.grade, score: a.score, metadata: a.resources.metadata, headers: p.headers, html: p.html, url: p.url };
     for (const t of a.tech) { const prev = techMap.get(t.name); if (!prev || t.confidence > prev.confidence) techMap.set(t.name, t); }
     a.resources.scripts.forEach((s) => scripts.add(s));
     a.resources.stylesheets.forEach((s) => stylesheets.add(s));
@@ -134,13 +138,16 @@ async function runDeep(u) {
   const sourcemaps = await reconstructSources(jsFiles, null); // in-memory only
   const manifestHref = (htmlPages[0] && (/<link\b[^>]*rel=["']manifest["'][^>]*href=["']([^"']+)["']/i.exec(htmlPages[0].html) || [])[1]) || null;
   const wellKnown = await fetchWellKnown(origin, { manifestHref });
+  const favicon = await faviconFingerprint(primary.html || '', primary.url || origin);
+  const tech = [...techMap.values()].sort((x, y) => y.confidence - x.confidence);
 
   return {
     target: u.href, analyzedAt: new Date().toISOString(), mode: 'deep', origin,
     finalUrl: crawlRes.pages[0] ? crawlRes.pages[0].url : u.href,
     robots: { present: robots.present, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
     crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped },
-    tech: [...techMap.values()].sort((x, y) => y.confidence - x.confidence),
+    tech, versionRisks: assessVersions(tech),
+    metadata: primary.metadata || null, favicon, rawHeaders: primary.headers || {},
     assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },
     endpoints, sourcemaps, wellKnown, exposure: null,
     security: { grade: primary.grade, score: primary.score, findings: primary.findings },

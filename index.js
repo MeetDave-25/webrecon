@@ -12,6 +12,8 @@ const { crawl, sameOrigin } = require('./crawler');
 const { reconstructSources } = require('./sourcemaps');
 const { harvestEndpoints } = require('./endpoints');
 const { fetchWellKnown, checkExposure } = require('./wellknown');
+const { assessVersions } = require('./vulnhints');
+const { faviconFingerprint } = require('./favicon');
 const { toMarkdown, toHtml } = require('./report');
 
 // ---------------------------------------------------------------------------
@@ -83,7 +85,9 @@ Examples:
   node index.js https://example.com --deep --extract-sources --check-exposure --out ./report
 
 Passive analysis only — no attacks performed. Run only against sites you own
-or are explicitly authorised to assess.`;
+or are explicitly authorised to assess.
+
+webrecon — made by Meet Dave (https://meetdave.tech)`;
 }
 
 function normalizeUrl(input) {
@@ -128,6 +132,19 @@ function renderSingle(report) {
   if (!report.tech.length) L.push(c(C.gray, '  (no signatures matched)'));
   for (const [cat, items] of Object.entries(byCat))
     kv(cat, items.map((t) => `${t.name}${t.version ? ' ' + t.version : ''} ${c(C.gray, `(${t.confidence}%)`)}`).join(', '));
+  if (report.versionRisks && report.versionRisks.length) {
+    h('Version risks');
+    for (const v of report.versionRisks) {
+      L.push(`  ${c(sevColor[v.severity], `[${v.severity}]`)} ${c(C.bold, v.tech + (v.version ? ' ' + v.version : ''))}`);
+      L.push(`      ${c(C.gray, v.note)}`);
+      L.push(`      ${c(C.green, 'advice: ' + v.advice)}`);
+    }
+  }
+  if (report.favicon && report.favicon.available) {
+    h('Favicon fingerprint');
+    kv('mmh3', String(report.favicon.mmh3));
+    kv('shodan', report.favicon.shodan);
+  }
   h('Source & data map');
   kv('scripts', String(report.resources.counts.scripts));
   kv('stylesheets', String(report.resources.stylesheets.length));
@@ -141,7 +158,7 @@ function renderSingle(report) {
     L.push(`      ${c(C.gray, f.detail)}`);
     if (f.fix) L.push(`      ${c(C.green, 'fix: ' + f.fix)}`);
   }
-  L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.'));
+  L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.') + '\n' + c(C.gray, '  webrecon — made by Meet Dave · https://meetdave.tech'));
   return L.join('\n');
 }
 
@@ -162,10 +179,13 @@ async function runSingle(target, args) {
   try { res = await fetchWithRedirects(target); }
   catch (err) { log(c(C.red, `error fetching ${target}: ${err.message}`)); process.exit(2); }
   const a = analysePage(res);
+  const favicon = await faviconFingerprint(res.text, res.finalUrl);
   const report = {
     target, analyzedAt: new Date().toISOString(), mode: 'single',
     finalUrl: res.finalUrl, status: res.statusCode, hops: res.hops, tls: res.tls,
-    tech: a.tech, resources: a.resources, security: { grade: a.grade, score: a.score, findings: a.findings },
+    tech: a.tech, versionRisks: assessVersions(a.tech), resources: a.resources,
+    metadata: a.resources.metadata, favicon, rawHeaders: res.headers,
+    security: { grade: a.grade, score: a.score, findings: a.findings },
   };
   emit(report, args, renderSingle(report));
 }
@@ -194,7 +214,7 @@ async function runDeep(target, args) {
   for (const p of htmlPages) {
     const a = analysePage(p);
     p.grade = a.grade; p.score = a.score;
-    if (!primary) primary = { findings: a.findings, grade: a.grade, score: a.score };
+    if (!primary) primary = { findings: a.findings, grade: a.grade, score: a.score, metadata: a.resources.metadata, headers: p.headers, html: p.html, url: p.url };
     for (const t of a.tech) {
       const prev = techMap.get(t.name);
       if (!prev || t.confidence > prev.confidence) techMap.set(t.name, t);
@@ -233,12 +253,17 @@ async function runDeep(target, args) {
   let exposure = null;
   if (args.checkExposure) { log(c(C.yellow, '· exposure check (authorised use only)')); exposure = await checkExposure(origin); }
 
+  log(c(C.gray, '· favicon fingerprint'));
+  const favicon = await faviconFingerprint(primary.html || '', primary.url || origin);
+  const tech = [...techMap.values()].sort((x, y) => y.confidence - x.confidence);
+
   const report = {
     target, analyzedAt: new Date().toISOString(), mode: 'deep', origin,
     finalUrl: crawlRes.pages[0] ? crawlRes.pages[0].url : target,
     robots: { present: robots.present, rules: robots.rules, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
     crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped, delayMs: crawlRes.delayMs },
-    tech: [...techMap.values()].sort((x, y) => y.confidence - x.confidence),
+    tech, versionRisks: assessVersions(tech),
+    metadata: primary.metadata || null, favicon, rawHeaders: primary.headers || {},
     assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },
     endpoints, sourcemaps, wellKnown, exposure,
     security: { grade: primary.grade, score: primary.score, findings: primary.findings },
@@ -267,9 +292,11 @@ function renderDeepSummary(r) {
   const eps = r.endpoints ? r.endpoints.paths.length + r.endpoints.absolute.length + r.endpoints.websockets.length : 0;
   L.push(`  ${c(C.gray, 'endpoints'.padEnd(16))} ${eps} found in client code`);
   if (r.endpoints && r.endpoints.secrets.length) L.push(`  ${c(C.red, 'secrets'.padEnd(16))} ${c(C.red, r.endpoints.secrets.length + ' possible — review report')}`);
+  if (r.versionRisks && r.versionRisks.length) L.push(`  ${c(C.yellow, 'version risks'.padEnd(16))} ${c(C.yellow, r.versionRisks.map((v) => v.tech + (v.version ? ' ' + v.version : '')).join(', '))}`);
+  if (r.favicon && r.favicon.available) L.push(`  ${c(C.gray, 'favicon mmh3'.padEnd(16))} ${r.favicon.mmh3}  ${c(C.gray, r.favicon.shodan)}`);
   if (r.sourcemaps) L.push(`  ${c(C.gray, 'source maps'.padEnd(16))} ${r.sourcemaps.maps.length} map(s), ${r.sourcemaps.sourcesFound} source file(s) recovered`);
   if (r.exposure) { const hits = r.exposure.filter((e) => e.exposed); L.push(`  ${hits.length ? c(C.red, 'exposure'.padEnd(16)) : c(C.gray, 'exposure'.padEnd(16))} ${hits.length ? c(C.red, hits.map((h) => h.path).join(', ')) : 'none'}`); }
-  L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.'));
+  L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.') + '\n' + c(C.gray, '  webrecon — made by Meet Dave · https://meetdave.tech'));
   return L.join('\n');
 }
 

@@ -22,6 +22,48 @@ function absolutize(ref, base) {
   try { return new URL(ref, base).href; } catch { return null; }
 }
 
+// Page metadata: title, description, canonical, lang, viewport, charset, and
+// the Open Graph / Twitter-card / structured-data surface — "how the content is
+// described and built".
+function extractMetadata(html) {
+  const metaContent = (nameOrProp) => {
+    const re = new RegExp(`<meta\\b[^>]*(?:name|property)\\s*=\\s*["']${nameOrProp}["'][^>]*content\\s*=\\s*["']([^"']*)["']`, 'i');
+    const m = re.exec(html);
+    return m ? m[1] : null;
+  };
+  const og = {}, tw = {};
+  let m;
+  const ogRe = /<meta\b[^>]*property\s*=\s*["'](og:[\w:]+)["'][^>]*content\s*=\s*["']([^"']*)["']/gi;
+  while ((m = ogRe.exec(html)) !== null) og[m[1]] = m[2];
+  const twRe = /<meta\b[^>]*name\s*=\s*["'](twitter:[\w:]+)["'][^>]*content\s*=\s*["']([^"']*)["']/gi;
+  while ((m = twRe.exec(html)) !== null) tw[m[1]] = m[2];
+
+  const structured = new Set();
+  const ld = /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  while ((m = ld.exec(html)) !== null) {
+    const types = m[1].match(/"@type"\s*:\s*"([^"]+)"/g) || [];
+    for (const t of types) structured.add('schema.org:' + t.replace(/.*"([^"]+)"$/, '$1'));
+  }
+  const micro = /itemtype\s*=\s*["']https?:\/\/schema\.org\/([^"']+)["']/gi;
+  while ((m = micro.exec(html)) !== null) structured.add('microdata:' + m[1]);
+
+  const canonical = (/<link\b[^>]*rel\s*=\s*["']canonical["'][^>]*href\s*=\s*["']([^"']+)["']/i.exec(html) || [])[1] || null;
+  const lang = (/<html\b[^>]*\blang\s*=\s*["']([^"']+)["']/i.exec(html) || [])[1] || null;
+  const charset = (/<meta\b[^>]*charset\s*=\s*["']?([\w-]+)/i.exec(html) || [])[1] || null;
+
+  return {
+    title: (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html) || [])[1]?.replace(/\s+/g, ' ').trim() || null,
+    description: metaContent('description'),
+    canonical, lang, charset,
+    viewport: metaContent('viewport'),
+    robots: metaContent('robots'),
+    themeColor: metaContent('theme-color'),
+    openGraph: og,
+    twitter: tw,
+    structuredData: [...structured],
+  };
+}
+
 function collect(re, text, idx = 1) {
   const set = new Set();
   let m;
@@ -82,6 +124,7 @@ function extractResources({ body, baseUrl }) {
     sourceMaps,
     forms,
     generator,
+    metadata: extractMetadata(body),
     interestingComments: comments.slice(0, 20),
     counts: { scripts: scripts.length, links: links.length, urls: allUrls.length },
   };

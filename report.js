@@ -14,6 +14,8 @@ function gradeColor(grade) {
   return { A: '#16a34a', B: '#65a30d', C: '#ca8a04', D: '#ea580c', E: '#dc2626', F: '#b91c1c' }[grade] || '#6b7280';
 }
 
+const AUTHOR = { name: 'Meet Dave', url: 'https://meetdave.tech' };
+
 // ---------------------------------------------------------------- Markdown
 function toMarkdown(r) {
   const L = [];
@@ -30,6 +32,31 @@ function toMarkdown(r) {
   for (const t of r.tech) (byCat[t.category] ||= []).push(t);
   for (const [cat, items] of Object.entries(byCat)) {
     L.push(`- **${cat}:** ` + items.map((t) => `${t.name}${t.version ? ' ' + t.version : ''} (${t.confidence}%)`).join(', '));
+  }
+
+  if (r.versionRisks && r.versionRisks.length) {
+    L.push(`\n## Version risks`);
+    for (const v of r.versionRisks) {
+      L.push(`- **[${v.severity}] ${v.tech}${v.version ? ' ' + v.version : ''}** — ${v.note}`);
+      L.push(`  - _advice:_ ${v.advice}`);
+    }
+  }
+
+  if (r.favicon && r.favicon.available) {
+    L.push(`\n## Favicon fingerprint`);
+    L.push(`- mmh3: \`${r.favicon.mmh3}\` · Shodan: \`${r.favicon.shodan}\``);
+    L.push(`- sha256: \`${r.favicon.sha256}\``);
+  }
+
+  if (r.metadata) {
+    const md = r.metadata;
+    L.push(`\n## Page metadata`);
+    if (md.description) L.push(`- **Description:** ${md.description}`);
+    if (md.lang) L.push(`- **Lang:** ${md.lang}`);
+    if (md.canonical) L.push(`- **Canonical:** ${md.canonical}`);
+    const ogKeys = Object.keys(md.openGraph || {});
+    if (ogKeys.length) L.push(`- **Open Graph:** ${ogKeys.join(', ')}`);
+    if (md.structuredData && md.structuredData.length) L.push(`- **Structured data:** ${md.structuredData.join(', ')}`);
   }
 
   if (r.crawl) {
@@ -89,7 +116,13 @@ function toMarkdown(r) {
     if (f.fix) L.push(`  - _fix:_ ${f.fix}`);
   }
 
+  if (r.rawHeaders && Object.keys(r.rawHeaders).length) {
+    L.push(`\n## Response headers`);
+    for (const [k, v] of Object.entries(r.rawHeaders)) L.push(`- \`${k}: ${Array.isArray(v) ? v.join(', ') : v}\``);
+  }
+
   L.push(`\n---\n_Passive analysis only — no attacks performed. Authorised use only._`);
+  L.push(`\n_webrecon — made by [${AUTHOR.name}](${AUTHOR.url})_`);
   return L.join('\n');
 }
 
@@ -127,6 +160,26 @@ function toHtml(r) {
   const findingRows = [...r.security.findings].sort((a, b) => order[a.status] - order[b.status]).map((f) =>
     `<div class="finding ${f.status}"><div>${statusDot(f.status)} ${sevBadge(f.severity)} <b>${esc(f.title)}</b></div>
      <div class="muted">${esc(f.detail)}</div>${f.fix ? `<div class="fix">fix: ${esc(f.fix)}</div>` : ''}</div>`).join('');
+
+  const riskBlock = (r.versionRisks && r.versionRisks.length) ? `<section><h2>Version risks</h2>${
+    r.versionRisks.map((v) => `<div class="finding warn"><div>${sevBadge(v.severity)} <b>${esc(v.tech)}${v.version ? ' ' + esc(v.version) : ''}</b></div><div class="muted">${esc(v.note)}</div><div class="fix">advice: ${esc(v.advice)}</div></div>`).join('')
+  }</section>` : '';
+
+  const faviconBlock = (r.favicon && r.favicon.available) ? `<section><h2>Favicon fingerprint</h2>
+    <p class="muted">A hash of the site's favicon — used by Shodan/Censys to find other hosts running the same stack.</p>
+    <div><code>mmh3: ${r.favicon.mmh3}</code><code>${esc(r.favicon.shodan)}</code><code>sha256: ${esc(r.favicon.sha256)}</code></div></section>` : '';
+
+  const metaBlock = r.metadata ? `<section><h2>Page metadata</h2><table>
+    ${r.metadata.description ? `<tr><th>Description</th><td>${esc(r.metadata.description)}</td></tr>` : ''}
+    ${r.metadata.lang ? `<tr><th>Lang</th><td>${esc(r.metadata.lang)}</td></tr>` : ''}
+    ${r.metadata.canonical ? `<tr><th>Canonical</th><td>${esc(r.metadata.canonical)}</td></tr>` : ''}
+    ${Object.keys(r.metadata.openGraph || {}).length ? `<tr><th>Open Graph</th><td>${esc(Object.keys(r.metadata.openGraph).join(', '))}</td></tr>` : ''}
+    ${(r.metadata.structuredData || []).length ? `<tr><th>Structured data</th><td>${esc(r.metadata.structuredData.join(', '))}</td></tr>` : ''}
+    </table></section>` : '';
+
+  const headersBlock = (r.rawHeaders && Object.keys(r.rawHeaders).length) ? `<section><h2>Response headers</h2><table>${
+    Object.entries(r.rawHeaders).map(([k, v]) => `<tr><th>${esc(k)}</th><td><code>${esc(Array.isArray(v) ? v.join(', ') : v)}</code></td></tr>`).join('')
+  }</table></section>` : '';
 
   const smBlock = r.sourcemaps ? `<section><h2>Source maps</h2>
     <p>${r.sourcemaps.maps.length} map(s); <b>${r.sourcemaps.sourcesFound}</b> original source file(s) recovered${r.sourcemaps.outDir ? ` → <code>${esc(r.sourcemaps.outDir)}</code>` : ''}.</p>
@@ -171,6 +224,9 @@ a{color:#93c5fd}
 </div></header>
 <div class="wrap">
   <section><h2>Technology</h2><div class="grid">${techCards || '<p class="muted">No signatures matched.</p>'}</div></section>
+  ${riskBlock}
+  ${faviconBlock}
+  ${metaBlock}
   ${r.crawl ? `<section><h2>Pages (${r.crawl.pages.length})</h2><table><tr><th>#</th><th>Status</th><th>Grade</th><th>Title</th><th>URL</th></tr>${pagesRows}</table></section>` : ''}
   <section><h2>Source &amp; data map</h2>
     <p class="muted">${r.assets.scripts.length} scripts · ${r.assets.stylesheets.length} stylesheets · third-party: ${esc(r.assets.thirdPartyHosts.join(', ') || '—')}</p></section>
@@ -178,8 +234,10 @@ a{color:#93c5fd}
   ${smBlock}
   ${r.exposure ? `<section><h2>Exposure check</h2><table><tr><th>Result</th><th>Path</th><th>Note</th></tr>${exposureRows}</table></section>` : ''}
   <section><h2>Security findings</h2>${findingRows}</section>
+  ${headersBlock}
 </div>
-<footer>Passive analysis only — no attacks performed. Authorised / own-site use only.</footer>
+<footer>Passive analysis only — no attacks performed. Authorised / own-site use only.<br>
+webrecon — made by <a href="${AUTHOR.url}" target="_blank" rel="noopener">${AUTHOR.name}</a></footer>
 </body></html>`;
 }
 

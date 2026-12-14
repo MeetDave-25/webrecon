@@ -50,6 +50,7 @@ th{color:#93c5fd}
   <header>
     <h1>🛰️ webrecon</h1>
     <p>Passive website analyzer — tech stack, source &amp; data map, and security posture, from what a browser already receives. No attacks are performed.</p>
+    <p style="margin-top:4px">made by <a href="https://meetdave.tech" target="_blank" rel="noopener"><b>Meet Dave</b></a> · <a href="https://meetdave.tech" target="_blank" rel="noopener">meetdave.tech</a></p>
   </header>
 
   <div class="card">
@@ -66,7 +67,8 @@ th{color:#93c5fd}
   <div id="status"></div>
   <div id="out"></div>
 
-  <p class="notice">Passive analysis only — GET requests to published resources, robots-aware. Use only on sites you own or are authorised to assess. Internal/private hosts are refused.</p>
+  <p class="notice">Passive analysis only — GET requests to published resources, robots-aware. Use only on sites you own or are authorised to assess. Internal/private hosts are refused.<br>
+  webrecon — made by <a href="https://meetdave.tech" target="_blank" rel="noopener">Meet Dave</a> · <a href="https://meetdave.tech" target="_blank" rel="noopener">meetdave.tech</a></p>
 </div>
 
 <script>
@@ -76,7 +78,16 @@ const gColor = (g)=>({A:'#16a34a',B:'#65a30d',C:'#ca8a04',D:'#ea580c',E:'#dc2626
 const sevCol = (s)=>({high:'#dc2626',medium:'#d97706',low:'#2563eb',info:'#6b7280'}[s]||'#6b7280');
 const dot = (s)=>({pass:'🟢',fail:'🔴',warn:'🟡',info:'⚪'}[s]||'⚪');
 
+let LAST=null;
+function downloadJSON(){
+  if(!LAST) return;
+  const blob=new Blob([JSON.stringify(LAST,null,2)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
+  a.download='webrecon-'+(new URL(LAST.target).hostname)+'.json'; a.click(); URL.revokeObjectURL(a.href);
+}
+
 function render(r){
+  LAST=r;
   const out=$('#out'); const L=[];
   const api = '/api/scan?url='+encodeURIComponent(r.target)+(r.mode==='deep'?'&deep=1':'')+'&format=html';
   L.push(`<div class="card"><div class="gradeline">
@@ -84,7 +95,8 @@ function render(r){
     <div><div style="font-size:18px;font-weight:700">Security ${r.security.score}/100</div>
     <div class="muted">${esc(r.finalUrl||r.target)}</div>
     <div style="margin-top:6px"><span class="pill">${r.mode==='deep'?(r.crawl.pages.length+' pages'):'single page'}</span>
-      <a class="pill" href="${api}" target="_blank" rel="noopener">open full HTML report ↗</a></div></div></div></div>`);
+      <a class="pill" href="${api}" target="_blank" rel="noopener">open HTML report ↗</a>
+      <a class="pill" href="javascript:void(0)" onclick="downloadJSON()">download JSON ↓</a></div></div></div></div>`);
 
   // tech
   const byCat={}; (r.tech||[]).forEach(t=>(byCat[t.category]=byCat[t.category]||[]).push(t));
@@ -94,6 +106,24 @@ function render(r){
     L.push(`<div class="card" style="margin:0"><h4>${esc(cat)}</h4><ul style="padding-left:16px">`+
       items.map(t=>`<li>${esc(t.name)}${t.version?' <b>'+esc(t.version)+'</b>':''} <span class="muted">${t.confidence}%</span></li>`).join('')+'</ul></div>');
   } L.push('</div>'); }
+
+  // version risks
+  if(r.versionRisks&&r.versionRisks.length){ L.push('<h2>Version risks</h2>');
+    for(const v of r.versionRisks){ L.push(`<div class="finding warn"><div><span class="badge" style="background:${sevCol(v.severity)}">${v.severity}</span> <b>${esc(v.tech)}${v.version?' '+esc(v.version):''}</b></div><div class="muted">${esc(v.note)}</div><div class="fix">advice: ${esc(v.advice)}</div></div>`); } }
+
+  // favicon
+  if(r.favicon&&r.favicon.available){ L.push('<h2>Favicon fingerprint</h2>');
+    L.push(`<p class="muted">Hash of the site's favicon — used by Shodan/Censys to find other hosts on the same stack.</p>`);
+    L.push(`<div><code>mmh3: ${esc(r.favicon.mmh3)}</code><code>${esc(r.favicon.shodan)}</code></div>`); }
+
+  // metadata
+  if(r.metadata){ const m=r.metadata; const rows=[];
+    if(m.description) rows.push(['Description',m.description]);
+    if(m.lang) rows.push(['Lang',m.lang]);
+    if(m.canonical) rows.push(['Canonical',m.canonical]);
+    if(Object.keys(m.openGraph||{}).length) rows.push(['Open Graph',Object.keys(m.openGraph).join(', ')]);
+    if((m.structuredData||[]).length) rows.push(['Structured data',m.structuredData.join(', ')]);
+    if(rows.length){ L.push('<h2>Page metadata</h2><table>'+rows.map(([k,v])=>`<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')+'</table>'); } }
 
   // source & data
   L.push('<h2>Source &amp; data map</h2>');

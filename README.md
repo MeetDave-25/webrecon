@@ -1,5 +1,7 @@
 # webrecon
 
+> Made by **[Meet Dave](https://meetdave.tech)** · [meetdave.tech](https://meetdave.tech)
+
 A **passive** website reconnaissance and site-reverse-engineering toolkit. Give
 it a URL and it tells you, start to end, how a site is built, where its source
 and data live, and where its security gaps are — using only what the server
@@ -29,6 +31,20 @@ libraries, hosting/CDN, analytics, payments — with confidence and versions.
 clickjacking, MIME-sniffing, Referrer/Permissions policy, cookie flags, CORS,
 version disclosure, mixed content — each with a concrete fix. In `--deep` mode
 every crawled page gets its own grade.
+
+**Version risks** — flags detected tech **versions** that are end-of-life or
+carry well-known CVEs (e.g. jQuery < 3.5, Bootstrap < 4.3.1, Lodash < 4.17.21,
+AngularJS 1.x, EOL PHP) with upgrade advice. Offline heuristic — a hint to
+investigate, not a scan.
+
+**Favicon fingerprint** — the MurmurHash3 (`mmh3`) of the site's favicon, the
+same identifier **Shodan/Censys** use to cluster hosts by stack/product. The
+report prints a ready-to-use `http.favicon.hash:<n>` pivot.
+
+**Page metadata** — title, description, canonical, lang, viewport, Open Graph,
+Twitter cards, and schema.org structured-data types.
+
+**Response headers** — the full raw header set, for manual inspection.
 
 **Exposure check** (`--check-exposure`, off by default) — probes a small, fixed
 set of commonly-misconfigured sensitive paths (`/.git/config`, `/.env`,
@@ -116,6 +132,8 @@ as OWASP ZAP or Burp Suite **within an authorised engagement**.
 | `extract.js` | Per-page source/data map (scripts, endpoints, forms, maps). |
 | `sourcemaps.js` | Recover original source from exposed `.map` files. |
 | `endpoints.js` | Harvest API endpoints + possible secrets from JS. |
+| `vulnhints.js` | Flag EOL / known-vulnerable tech versions. |
+| `favicon.js` | Favicon fingerprint (mmh3, Shodan-style). |
 | `wellknown.js` | Well-known files + optional exposure check. |
 | `security.js` | Grade headers/cookies/TLS/CORS into findings + score. |
 | `report.js` | Render Markdown + self-contained HTML. |
@@ -133,3 +151,7 @@ npm test     # end-to-end against local fixture servers; no external network
 ## License
 
 MIT — see `LICENSE`.
+
+---
+
+Made by **[Meet Dave](https://meetdave.tech)** — [meetdave.tech](https://meetdave.tech)
