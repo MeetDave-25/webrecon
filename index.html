@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>webrecon — passive website analyzer</title>
+<meta name="description" content="Passive website reconnaissance: tech stack, source & data map, and security posture — from what a browser already receives.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b0f17;color:#e5e7eb}
+a{color:#93c5fd}
+.wrap{max-width:900px;margin:0 auto;padding:22px 16px 80px}
+header h1{margin:0;font-size:24px;letter-spacing:-.01em}
+header p{margin:6px 0 0;color:#9ca3af;font-size:14px}
+.card{background:#111827;border:1px solid #263142;border-radius:12px;padding:14px 16px;margin:14px 0}
+form{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+input[type=url]{flex:1 1 220px;min-width:0;background:#0f172a;border:1px solid #334155;border-radius:10px;color:#e5e7eb;padding:12px 14px;font-size:16px}
+input[type=url]:focus{outline:none;border-color:#3b82f6}
+button{background:#2563eb;color:#fff;border:0;border-radius:10px;padding:12px 18px;font-size:16px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+button.ghost{background:#1f2937;border:1px solid #334155}
+.row{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:10px}
+label.chk{display:flex;gap:8px;align-items:center;color:#cbd5e1;font-size:14px;cursor:pointer}
+h2{font-size:17px;margin:22px 0 10px;border-bottom:1px solid #263142;padding-bottom:6px}
+h4{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#93c5fd}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.muted{color:#9ca3af;font-size:13px}
+ul{margin:4px 0;padding-left:18px}
+code{background:#0f172a;border:1px solid #1e293b;border-radius:5px;padding:1px 6px;font-size:12px;display:inline-block;margin:2px 4px 2px 0;word-break:break-all}
+.gbox{width:62px;height:62px;border-radius:14px;display:grid;place-items:center;font-size:32px;font-weight:800;color:#fff;flex:0 0 auto}
+.gradeline{display:flex;gap:14px;align-items:center}
+.finding{border:1px solid #263142;border-left-width:4px;border-radius:8px;padding:9px 12px;margin:8px 0;background:#0f1623}
+.finding.fail{border-left-color:#dc2626}.finding.warn{border-left-color:#d97706}
+.finding.pass{border-left-color:#16a34a}.finding.info{border-left-color:#6b7280}
+.badge{color:#fff;border-radius:999px;padding:1px 8px;font-size:11px;text-transform:uppercase;font-weight:700}
+.fix{color:#86efac;font-size:13px;margin-top:4px}
+.spinner{display:inline-block;width:16px;height:16px;border:2px solid #475569;border-top-color:#93c5fd;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-3px;margin-right:8px}
+@keyframes spin{to{transform:rotate(360deg)}}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #1f2937;vertical-align:top}
+th{color:#93c5fd}
+.err{color:#fca5a5}
+.notice{font-size:12px;color:#6b7280;margin-top:28px;text-align:center}
+.pill{display:inline-block;background:#0f172a;border:1px solid #334155;border-radius:999px;padding:2px 10px;font-size:12px;color:#cbd5e1}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🛰️ webrecon</h1>
+    <p>Passive website analyzer — tech stack, source &amp; data map, and security posture, from what a browser already receives. No attacks are performed.</p>
+  </header>
+
+  <div class="card">
+    <form id="f">
+      <input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off"
+             placeholder="example.com" required>
+      <button id="go" type="submit">Analyze</button>
+      <div class="row" style="flex-basis:100%">
+        <label class="chk"><input type="checkbox" id="deep"> Deep crawl <span class="muted">(whole site, capped ~12 pages — slower)</span></label>
+      </div>
+    </form>
+  </div>
+
+  <div id="status"></div>
+  <div id="out"></div>
+
+  <p class="notice">Passive analysis only — GET requests to published resources, robots-aware. Use only on sites you own or are authorised to assess. Internal/private hosts are refused.</p>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s==null?'':s).replace(/[&<>"]/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const gColor = (g)=>({A:'#16a34a',B:'#65a30d',C:'#ca8a04',D:'#ea580c',E:'#dc2626',F:'#b91c1c'}[g]||'#6b7280');
+const sevCol = (s)=>({high:'#dc2626',medium:'#d97706',low:'#2563eb',info:'#6b7280'}[s]||'#6b7280');
+const dot = (s)=>({pass:'🟢',fail:'🔴',warn:'🟡',info:'⚪'}[s]||'⚪');
+
+function render(r){
+  const out=$('#out'); const L=[];
+  const api = '/api/scan?url='+encodeURIComponent(r.target)+(r.mode==='deep'?'&deep=1':'')+'&format=html';
+  L.push(`<div class="card"><div class="gradeline">
+    <div class="gbox" style="background:${gColor(r.security.grade)}">${r.security.grade}</div>
+    <div><div style="font-size:18px;font-weight:700">Security ${r.security.score}/100</div>
+    <div class="muted">${esc(r.finalUrl||r.target)}</div>
+    <div style="margin-top:6px"><span class="pill">${r.mode==='deep'?(r.crawl.pages.length+' pages'):'single page'}</span>
+      <a class="pill" href="${api}" target="_blank" rel="noopener">open full HTML report ↗</a></div></div></div></div>`);
+
+  // tech
+  const byCat={}; (r.tech||[]).forEach(t=>(byCat[t.category]=byCat[t.category]||[]).push(t));
+  L.push('<h2>Technology</h2>');
+  if(!r.tech||!r.tech.length) L.push('<p class="muted">No signatures matched.</p>');
+  else { L.push('<div class="grid">'); for(const [cat,items] of Object.entries(byCat)){
+    L.push(`<div class="card" style="margin:0"><h4>${esc(cat)}</h4><ul style="padding-left:16px">`+
+      items.map(t=>`<li>${esc(t.name)}${t.version?' <b>'+esc(t.version)+'</b>':''} <span class="muted">${t.confidence}%</span></li>`).join('')+'</ul></div>');
+  } L.push('</div>'); }
+
+  // source & data
+  L.push('<h2>Source &amp; data map</h2>');
+  L.push(`<p class="muted">${r.assets.counts.scripts||r.assets.scripts.length} scripts · ${r.assets.stylesheets.length} stylesheets · third-party: ${esc((r.assets.thirdPartyHosts||[]).join(', ')||'—')}</p>`);
+
+  const eps=[...(r.endpoints?.paths||[]),...(r.endpoints?.absolute||[]),...(r.endpoints?.websockets||[])];
+  if(eps.length){ L.push('<h4>API / endpoints referenced in code</h4><div>'+eps.slice(0,300).map(e=>`<code>${esc(e)}</code>`).join('')+'</div>'); }
+  if(r.endpoints?.secrets?.length){ L.push('<h4 style="color:#fca5a5;margin-top:12px">⚠ Possible secrets (redacted)</h4><ul>'+
+    r.endpoints.secrets.map(s=>`<li>🔑 <b>${esc(s.type)}</b> in ${esc(s.where)} — <code>${esc(s.sample)}</code></li>`).join('')+'</ul>'); }
+
+  if(r.sourcemaps){ L.push('<h2>Source maps</h2>');
+    L.push(`<p class="muted">${r.sourcemaps.maps.length} map(s) found · <b>${r.sourcemaps.sourcesFound}</b> original source file(s) recoverable.</p>`);
+    if(r.sourcemaps.maps.length) L.push('<ul>'+r.sourcemaps.maps.map(m=>`<li>${m.accessible?'✅':'❌'} <code>${esc(m.js)}</code></li>`).join('')+'</ul>');
+  }
+
+  if(r.crawl){ L.push(`<h2>Pages (${r.crawl.pages.length})</h2><table><tr><th>#</th><th>Status</th><th>Grade</th><th>Title</th></tr>`+
+    r.crawl.pages.map((p,i)=>`<tr><td>${i+1}</td><td>${p.status}</td><td style="color:${gColor(p.grade)}"><b>${p.grade||'-'}</b></td><td>${esc(p.title||'')}<br><span class="muted">${esc(p.url)}</span></td></tr>`).join('')+'</table>'); }
+
+  // findings
+  const order={fail:0,warn:1,info:2,pass:3};
+  const fs=[...(r.security.findings||[])].sort((a,b)=>order[a.status]-order[b.status]);
+  L.push('<h2>Security findings</h2>');
+  for(const f of fs){ L.push(`<div class="finding ${f.status}">
+    <div>${dot(f.status)} <span class="badge" style="background:${sevCol(f.severity)}">${f.severity}</span> <b>${esc(f.title)}</b></div>
+    <div class="muted">${esc(f.detail)}</div>${f.fix?`<div class="fix">fix: ${esc(f.fix)}</div>`:''}</div>`); }
+
+  out.innerHTML=L.join('');
+}
+
+$('#f').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  const url=$('#url').value.trim(); if(!url) return;
+  const deep=$('#deep').checked;
+  $('#go').disabled=true; $('#out').innerHTML='';
+  $('#status').innerHTML=`<div class="card"><span class="spinner"></span>${deep?'Crawling & analyzing…':'Analyzing…'} <span class="muted">(${deep?'can take up to ~30s':'a few seconds'})</span></div>`;
+  try{
+    const res=await fetch('/api/scan?url='+encodeURIComponent(url)+(deep?'&deep=1':''));
+    const data=await res.json();
+    $('#status').innerHTML='';
+    if(!res.ok||data.error){ $('#out').innerHTML=`<div class="card err">⚠ ${esc(data.error||('HTTP '+res.status))}</div>`; }
+    else render(data);
+  }catch(err){ $('#status').innerHTML=''; $('#out').innerHTML=`<div class="card err">⚠ ${esc(err.message)}</div>`; }
+  finally{ $('#go').disabled=false; }
+});
+
+// Prefill from ?url= for shareable links.
+const q=new URLSearchParams(location.search);
+if(q.get('url')){ $('#url').value=q.get('url'); if(q.get('deep')) $('#deep').checked=true; $('#f').requestSubmit(); }
+</script>
+</body>
+</html>

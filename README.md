@@ -65,6 +65,30 @@ node index.js <url> [options]
 node index.js https://example.com --deep --extract-sources --check-exposure --out ./report
 ```
 
+## Web version (hosted UI)
+
+Besides the CLI, the repo ships a browser front-end so you can analyze a site
+from your phone or laptop with no terminal:
+
+- `index.html` — the UI (type a URL → see the report).
+- `api/scan.js` — a serverless function that runs the engine and returns JSON
+  (or a full HTML report with `&format=html`).
+- `vercel.json` — function config (60s max duration).
+
+**Deploy to Vercel** (zero config): import the repo at
+[vercel.com/new](https://vercel.com/new). Vercel serves `index.html` at `/` and
+`api/scan.js` at `/api/scan`. No build step, no dependencies.
+
+> webrecon is a **command-line tool first**. Deploying the raw repo without this
+> web layer will just show source files — the UI (`index.html` + `api/`) is what
+> makes it usable in a browser.
+
+API: `GET /api/scan?url=<site>&deep=1&format=html`
+
+Hosted-safety notes: the API **refuses internal/private hosts** (SSRF guard),
+caps the deep crawl to ~12 pages to fit the function timeout, and **omits the
+`--check-exposure` probe** (that stays CLI-only). Still fully passive.
+
 ## Scope & ethics
 
 webrecon is **read-only and passive**. It issues GET requests to published
