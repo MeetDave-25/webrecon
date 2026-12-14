@@ -28,6 +28,7 @@ h4{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;c
 .muted{color:#9ca3af;font-size:13px}
 ul{margin:4px 0;padding-left:18px}
 code{background:#0f172a;border:1px solid #1e293b;border-radius:5px;padding:1px 6px;font-size:12px;display:inline-block;margin:2px 4px 2px 0;word-break:break-all}
+.sw{display:inline-block;width:28px;height:28px;border-radius:6px;margin:2px;border:1px solid #334155;vertical-align:middle}
 .gbox{width:62px;height:62px;border-radius:14px;display:grid;place-items:center;font-size:32px;font-weight:800;color:#fff;flex:0 0 auto}
 .gradeline{display:flex;gap:14px;align-items:center}
 .finding{border:1px solid #263142;border-left-width:4px;border-radius:8px;padding:9px 12px;margin:8px 0;background:#0f1623}
@@ -136,6 +137,23 @@ function render(r){
     if(rows.length){ L.push('<h2>Network &amp; infrastructure</h2><table>'+rows.map(([k,v])=>`<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join('')+'</table>'); }
     if(n.certTransparency&&n.certTransparency.available){ L.push(`<h4 style="margin-top:12px">Subdomains — crt.sh (${n.certTransparency.subdomains.length})</h4><div>`+
       n.certTransparency.subdomains.map(s=>`<code>${esc(s)}</code>`).join('')+'</div>'); }
+  }
+
+  // build blueprint
+  if(r.blueprint){ const b=r.blueprint; const sw=(a)=>a.map(c=>`<span class="sw" style="background:${esc(c.value)}" title="${esc(c.value)}"></span>`).join('');
+    L.push('<h2>Build blueprint — design tokens</h2>');
+    L.push(`<p class="muted">A reusable design system distilled from the CSS, so you can build your own original site in this style.</p>`);
+    L.push(`<div style="margin:6px 0">${sw(b.colors.brand)}${sw(b.colors.neutral)}</div>`);
+    const rows=[];
+    if(b.colors.brand.length) rows.push(['Brand',b.colors.brand.map(c=>`<code>${esc(c.value)}</code>`).join('')]);
+    if(b.colors.neutral.length) rows.push(['Neutrals',b.colors.neutral.map(c=>`<code>${esc(c.value)}</code>`).join('')]);
+    if(b.fonts.length) rows.push(['Fonts',b.fonts.slice(0,3).map(f=>`<code>${esc(f)}</code>`).join('')]);
+    if(b.typeScale.length) rows.push(['Type scale',b.typeScale.map(s=>`<code>${esc(s)}</code>`).join('')]);
+    if(b.spacing.length) rows.push(['Spacing',b.spacing.map(s=>`<code>${esc(s)}</code>`).join('')]);
+    if(b.radius.length) rows.push(['Radius',b.radius.map(s=>`<code>${esc(s)}</code>`).join('')]);
+    if(b.breakpoints.length) rows.push(['Breakpoints',b.breakpoints.map(x=>`<code>${x}px</code>`).join('')]);
+    rows.push(['Layout',esc(['header','nav','main','footer'].filter(k=>b.layout[k]).join(' · ')+` · ${b.layout.sections} sections · ${b.layout.forms} forms`)]);
+    L.push('<table>'+rows.map(([k,v])=>`<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join('')+'</table>');
   }
 
   // source & data

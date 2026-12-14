@@ -78,6 +78,20 @@ function toMarkdown(r) {
     }
   }
 
+  if (r.blueprint) {
+    const b = r.blueprint;
+    L.push(`\n## Build blueprint (design tokens)`);
+    L.push(`- **Brand colours:** ${b.colors.brand.map((c) => c.value).join(', ') || '—'}`);
+    L.push(`- **Neutrals:** ${b.colors.neutral.map((c) => c.value).join(', ') || '—'}`);
+    L.push(`- **Fonts:** ${b.fonts.slice(0, 3).join(' | ') || '—'}`);
+    if (b.typeScale.length) L.push(`- **Type scale:** ${b.typeScale.join(', ')}`);
+    if (b.spacing.length) L.push(`- **Spacing:** ${b.spacing.join(', ')}`);
+    if (b.radius.length) L.push(`- **Radius:** ${b.radius.join(', ')}`);
+    if (b.breakpoints.length) L.push(`- **Breakpoints:** ${b.breakpoints.map((x) => x + 'px').join(', ')}`);
+    L.push(`- **Layout:** ${['header', 'nav', 'main', 'footer'].filter((k) => b.layout[k]).join(' · ')} · ${b.layout.sections} sections · ${b.layout.forms} forms`);
+    L.push(`_Full build plan + tokens.css are written to \`blueprint/\` when using \`--out\`._`);
+  }
+
   if (r.crawl) {
     L.push(`\n## Pages`);
     L.push('| # | Status | Grade | Title | URL |');
@@ -212,6 +226,25 @@ function toHtml(r) {
       <table>${dnsRows}${ptrRows}${tlsRows}</table>${subs}</section>`;
   })() : '';
 
+  const bpBlock = r.blueprint ? (() => {
+    const b = r.blueprint;
+    const sw = (arr) => arr.map((c) => `<span class="sw" style="background:${esc(c.value)}" title="${esc(c.value)} (${c.count})"></span>`).join('');
+    const line = (label, val) => val ? `<tr><th>${label}</th><td>${val}</td></tr>` : '';
+    return `<section><h2>Build blueprint — design tokens</h2>
+      <p class="muted">A reusable design system distilled from the CSS, so you can build your own original site in this style. Full plan + <code>tokens.css</code> are in <code>blueprint/</code> when exported.</p>
+      <div style="margin:6px 0">${sw(b.colors.brand)} ${sw(b.colors.neutral)}</div>
+      <table>
+        ${line('Brand', b.colors.brand.map((c) => `<code>${esc(c.value)}</code>`).join(''))}
+        ${line('Neutrals', b.colors.neutral.map((c) => `<code>${esc(c.value)}</code>`).join(''))}
+        ${line('Fonts', b.fonts.slice(0, 3).map((f) => `<code>${esc(f)}</code>`).join(''))}
+        ${line('Type scale', b.typeScale.map((s) => `<code>${esc(s)}</code>`).join(''))}
+        ${line('Spacing', b.spacing.map((s) => `<code>${esc(s)}</code>`).join(''))}
+        ${line('Radius', b.radius.map((s) => `<code>${esc(s)}</code>`).join(''))}
+        ${line('Breakpoints', b.breakpoints.map((x) => `<code>${x}px</code>`).join(''))}
+        ${line('Layout', esc(['header', 'nav', 'main', 'footer'].filter((k) => b.layout[k]).join(' · ') + ` · ${b.layout.sections} sections · ${b.layout.forms} forms`))}
+      </table></section>`;
+  })() : '';
+
   const headersBlock = (r.rawHeaders && Object.keys(r.rawHeaders).length) ? `<section><h2>Response headers</h2><table>${
     Object.entries(r.rawHeaders).map(([k, v]) => `<tr><th>${esc(k)}</th><td><code>${esc(Array.isArray(v) ? v.join(', ') : v)}</code></td></tr>`).join('')
   }</table></section>` : '';
@@ -248,6 +281,7 @@ code{background:#0f172a;border:1px solid #1e293b;border-radius:5px;padding:1px 6
 .finding.pass{border-left-color:#16a34a}.finding.info{border-left-color:#6b7280}
 .fix{color:#86efac;font-size:13px;margin-top:4px}
 tr.danger{background:#3f1d1d}
+.sw{display:inline-block;width:26px;height:26px;border-radius:6px;margin:2px;border:1px solid #334155;vertical-align:middle}
 footer{color:#6b7280;font-size:12px;padding:20px 32px;border-top:1px solid #263142;text-align:center}
 a{color:#93c5fd}
 </style></head><body>
@@ -263,6 +297,7 @@ a{color:#93c5fd}
   ${faviconBlock}
   ${metaBlock}
   ${netBlock}
+  ${bpBlock}
   ${r.crawl ? `<section><h2>Pages (${r.crawl.pages.length})</h2><table><tr><th>#</th><th>Status</th><th>Grade</th><th>Title</th><th>URL</th></tr>${pagesRows}</table></section>` : ''}
   <section><h2>Source &amp; data map</h2>
     <p class="muted">${r.assets.scripts.length} scripts · ${r.assets.stylesheets.length} stylesheets · third-party: ${esc(r.assets.thirdPartyHosts.join(', ') || '—')}</p></section>

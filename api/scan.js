@@ -25,6 +25,7 @@ const { fetchWellKnown } = require('../wellknown');
 const { assessVersions } = require('../vulnhints');
 const { faviconFingerprint } = require('../favicon');
 const { gather } = require('../netintel');
+const { extractDesignTokens } = require('../blueprint');
 const { toHtml } = require('../report');
 
 const DEEP_MAX_PAGES = 12;
@@ -142,6 +143,12 @@ async function runDeep(u, opts = {}) {
   const wellKnown = await fetchWellKnown(origin, { manifestHref });
   const favicon = await faviconFingerprint(primary.html || '', primary.url || origin);
   const netintel = await gather(u.hostname, { subdomains: opts.subdomains });
+  const cssList = [...stylesheets].filter((x) => sameOrigin(x, origin)).slice(0, 20);
+  const cssFetched = await pool(cssList, 6, 0, async (x) => {
+    const r = await fetchResource(x, { accept: 'text/css,*/*', maxBytes: 3 * 1024 * 1024 });
+    return (!r.error && r.statusCode === 200) ? r.text : null;
+  });
+  const blueprint = extractDesignTokens(htmlPages.map((p) => ({ html: p.html })), cssFetched.filter(Boolean));
   const tech = [...techMap.values()].sort((x, y) => y.confidence - x.confidence);
 
   return {
@@ -150,7 +157,7 @@ async function runDeep(u, opts = {}) {
     robots: { present: robots.present, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
     crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped },
     tech, versionRisks: assessVersions(tech),
-    metadata: primary.metadata || null, favicon, netintel, rawHeaders: primary.headers || {},
+    metadata: primary.metadata || null, favicon, netintel, blueprint, rawHeaders: primary.headers || {},
     assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },
     endpoints, sourcemaps, wellKnown, exposure: null,
     security: { grade: primary.grade, score: primary.score, findings: primary.findings },

@@ -52,6 +52,18 @@ SHA-256 fingerprint, and the **Subject Alternative Names** that reveal sibling
 hostnames), and **subdomain discovery** from **crt.sh** Certificate Transparency
 logs (`--subdomains`) — a passive map of the target's wider footprint.
 
+**Build Blueprint** — distills the CSS into a reusable **design system**: colour
+palette (brand vs neutral), font stacks, type scale, spacing, radius, shadows,
+breakpoints, plus a **layout & component inventory**. With `--out` it writes a
+`blueprint/` folder: **`tokens.css`** (CSS variables), **`tokens.json`**, and a
+step-by-step **`BUILD.md`** — a clean-room recipe to build *your own original*
+site in that style (design facts, not the original's content/assets).
+
+**Offline snapshot** (`--snapshot <dir> --i-am-authorized`) — downloads pages +
+same-origin assets and rewrites references so the copy opens offline. For
+**backups / migration of sites you own or are authorised to mirror** — gated
+behind an explicit authorization flag. Not for republishing others' sites.
+
 **Exposure check** (`--check-exposure`, off by default) — probes a small, fixed
 set of commonly-misconfigured sensitive paths (`/.git/config`, `/.env`,
 `/.DS_Store`, backup files, …) and reports any that are publicly served. This is
@@ -78,6 +90,8 @@ node index.js <url> [options]
   --extract-sources      Reconstruct original source from exposed .map files.
   --check-exposure       Probe common misconfig paths. Authorised use only.
   --subdomains           Enumerate subdomains from crt.sh Certificate Transparency logs.
+  --snapshot <dir>       Download an offline copy (pages + assets). Needs --i-am-authorized.
+  --i-am-authorized      Confirm you own / may mirror the target (required for --snapshot).
   --delay <ms>           Delay between requests (default: robots crawl-delay or 150ms).
   --json <file|->        Also emit JSON (- = stdout).
   --no-color             Disable ANSI colour.
@@ -152,6 +166,8 @@ tool used. Learn from sites; don't duplicate them.
 | `vulnhints.js` | Flag EOL / known-vulnerable tech versions. |
 | `favicon.js` | Favicon fingerprint (mmh3, Shodan-style). |
 | `netintel.js` | DNS/PTR, TLS certificate, crt.sh subdomain discovery. |
+| `blueprint.js` | Design-token extraction + BUILD.md / tokens.css generator. |
+| `snapshot.js` | Authorized offline site downloader (pages + assets). |
 | `wellknown.js` | Well-known files + optional exposure check. |
 | `security.js` | Grade headers/cookies/TLS/CORS into findings + score. |
 | `report.js` | Render Markdown + self-contained HTML. |

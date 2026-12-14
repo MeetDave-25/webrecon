@@ -15,6 +15,8 @@ const { fetchWellKnown, checkExposure } = require('./wellknown');
 const { assessVersions } = require('./vulnhints');
 const { faviconFingerprint } = require('./favicon');
 const { gather } = require('./netintel');
+const { extractDesignTokens, tokensCss, buildMarkdown } = require('./blueprint');
+const { snapshot } = require('./snapshot');
 const { toMarkdown, toHtml } = require('./report');
 
 // ---------------------------------------------------------------------------
@@ -38,7 +40,8 @@ const log = (s = '') => process.stderr.write(s + '\n');
 
 function parseArgs(argv) {
   const a = { url: null, json: null, deep: false, out: null, maxPages: 50, maxDepth: 3,
-    extractSources: false, checkExposure: false, subdomains: false, delay: null, concurrency: 6, help: false };
+    extractSources: false, checkExposure: false, subdomains: false, snapshot: null, authorized: false,
+    delay: null, concurrency: 6, help: false };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
     const next = () => argv[++i];
@@ -50,6 +53,8 @@ function parseArgs(argv) {
     else if (x === '--extract-sources') { a.extractSources = true; a.deep = true; }
     else if (x === '--check-exposure') { a.checkExposure = true; a.deep = true; }
     else if (x === '--subdomains') a.subdomains = true;
+    else if (x === '--snapshot') a.snapshot = next();
+    else if (x === '--i-am-authorized') a.authorized = true;
     else if (x === '--delay') a.delay = parseInt(next(), 10);
     else if (x === '--concurrency') a.concurrency = parseInt(next(), 10) || 6;
     else if (x === '--no-color') COLOR = false;
@@ -77,6 +82,9 @@ Options:
   --check-exposure       Probe a small fixed set of common misconfig paths (.git/.env/…).
                          Authorised / own-site use only. OFF by default.
   --subdomains           Enumerate subdomains from crt.sh Certificate Transparency logs.
+  --snapshot <dir>       Download an offline copy (pages + assets) to <dir>.
+                         Requires --i-am-authorized. Own-site / authorised use only.
+  --i-am-authorized      Confirm you own or are permitted to mirror the target.
   --delay <ms>           Delay between requests (default: robots crawl-delay or 150ms).
   --json <file|->        Also write machine-readable JSON (- = stdout).
   --no-color             Disable ANSI colour.
@@ -284,13 +292,22 @@ async function runDeep(target, args) {
   const netintel = await gather(new URL(origin).hostname, { subdomains: args.subdomains });
   const tech = [...techMap.values()].sort((x, y) => y.confidence - x.confidence);
 
+  log(c(C.gray, '· build blueprint (design tokens)'));
+  const cssList = [...stylesheets].filter((u) => sameOrigin(u, origin)).slice(0, 25);
+  const cssFetched = await pool(cssList, args.concurrency, args.delay || 50, async (u) => {
+    const r = await fetchResource(u, { accept: 'text/css,*/*', maxBytes: 3 * 1024 * 1024 });
+    return (!r.error && r.statusCode === 200) ? r.text : null;
+  });
+  const cssTexts = cssFetched.filter(Boolean);
+  const blueprint = extractDesignTokens(htmlPages.map((p) => ({ html: p.html })), cssTexts);
+
   const report = {
     target, analyzedAt: new Date().toISOString(), mode: 'deep', origin,
     finalUrl: crawlRes.pages[0] ? crawlRes.pages[0].url : target,
     robots: { present: robots.present, rules: robots.rules, sitemaps: robots.parsed.sitemaps, sitemapUrlCount: sitemapUrls.length },
     crawl: { visited: crawlRes.visited, pages: crawlRes.pages.map(({ html, headers, ...rest }) => rest), skipped: crawlRes.skipped, delayMs: crawlRes.delayMs },
     tech, versionRisks: assessVersions(tech),
-    metadata: primary.metadata || null, favicon, netintel, rawHeaders: primary.headers || {},
+    metadata: primary.metadata || null, favicon, netintel, blueprint, rawHeaders: primary.headers || {},
     assets: { scripts: [...scripts].sort(), stylesheets: [...stylesheets].sort(), thirdPartyHosts: [...thirdParty].sort(), counts: { scripts: scripts.size, stylesheets: stylesheets.size } },
     endpoints, sourcemaps, wellKnown, exposure,
     security: { grade: primary.grade, score: primary.score, findings: primary.findings },
@@ -302,7 +319,12 @@ async function runDeep(target, args) {
     fs.writeFileSync(path.join(args.out, 'report.json'), JSON.stringify(report, null, 2));
     fs.writeFileSync(path.join(args.out, 'report.md'), toMarkdown(report));
     fs.writeFileSync(path.join(args.out, 'report.html'), toHtml(report));
-    log(c(C.green, `\n✔ Wrote ${path.join(args.out, 'report.html')} (+ .md, .json${args.extractSources ? ', sources/' : ''})`));
+    const bpDir = path.join(args.out, 'blueprint');
+    fs.mkdirSync(bpDir, { recursive: true });
+    fs.writeFileSync(path.join(bpDir, 'tokens.json'), JSON.stringify(blueprint, null, 2));
+    fs.writeFileSync(path.join(bpDir, 'tokens.css'), tokensCss(blueprint));
+    fs.writeFileSync(path.join(bpDir, 'BUILD.md'), buildMarkdown(report, blueprint));
+    log(c(C.green, `\n✔ Wrote ${path.join(args.out, 'report.html')} (+ .md, .json, blueprint/${args.extractSources ? ', sources/' : ''})`));
   }
   emit(report, args, renderDeepSummary(report));
 }
@@ -324,6 +346,7 @@ function renderDeepSummary(r) {
   if (r.netintel && r.netintel.dns && r.netintel.dns.records && r.netintel.dns.records.A && r.netintel.dns.records.A.length) L.push(`  ${c(C.gray, 'ip (A)'.padEnd(16))} ${r.netintel.dns.records.A.join(', ')}`);
   if (r.netintel && r.netintel.tls) L.push(`  ${c(C.gray, 'cert'.padEnd(16))} ${r.netintel.tls.issuer || '—'}${r.netintel.tls.daysRemaining != null ? c(C.gray, ` · ${r.netintel.tls.daysRemaining}d left`) : ''}${r.netintel.tls.san ? c(C.gray, ` · ${r.netintel.tls.san.length} SAN`) : ''}`);
   if (r.netintel && r.netintel.certTransparency && r.netintel.certTransparency.available) L.push(`  ${c(C.gray, 'subdomains'.padEnd(16))} ${c(C.cyan, r.netintel.certTransparency.subdomains.length + ' from crt.sh')}`);
+  if (r.blueprint) L.push(`  ${c(C.gray, 'blueprint'.padEnd(16))} ${r.blueprint.colors.brand.length} brand colours, ${r.blueprint.fonts.length} fonts, ${r.blueprint.spacing.length} spacing tokens`);
   if (r.sourcemaps) L.push(`  ${c(C.gray, 'source maps'.padEnd(16))} ${r.sourcemaps.maps.length} map(s), ${r.sourcemaps.sourcesFound} source file(s) recovered`);
   if (r.exposure) { const hits = r.exposure.filter((e) => e.exposed); L.push(`  ${hits.length ? c(C.red, 'exposure'.padEnd(16)) : c(C.gray, 'exposure'.padEnd(16))} ${hits.length ? c(C.red, hits.map((h) => h.path).join(', ')) : 'none'}`); }
   L.push('\n' + c(C.gray, '  Passive analysis only — no attacks performed. Authorised use only.') + '\n' + c(C.gray, '  webrecon — made by Meet Dave · https://meetdave.tech'));
@@ -339,10 +362,26 @@ function emit(report, args, humanText) {
   console.log(humanText);
 }
 
+async function runSnapshot(target, args) {
+  if (!args.authorized) {
+    log(c(C.red, '\n✘ --snapshot makes a verbatim copy of the site, so it is gated.'));
+    log(c(C.yellow, '  Re-run with --i-am-authorized ONLY if you own the site or are permitted to mirror it.'));
+    process.exit(3);
+  }
+  const origin = new URL(target).origin;
+  log(c(C.cyan, `\n▶ Snapshot: ${origin} → ${args.snapshot}`));
+  const robots = await loadRobots(origin);
+  const res = await snapshot({ startUrl: target, outDir: args.snapshot, maxPages: Math.min(args.maxPages, 25),
+    rules: robots.rules, delayMs: args.delay, onProgress: (m) => log(c(C.gray, '  ' + m)) });
+  log(c(C.green, `\n✔ Saved ${res.pages} page(s) + ${res.assets} asset(s) to ${res.outDir}`));
+  log(c(C.gray, `  Open ${path.join(res.outDir, res.entry)} in a browser. Authorised / own-site use only.`));
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args.url) { console.log(usage()); process.exit(args.url ? 0 : 1); }
   const target = normalizeUrl(args.url);
+  if (args.snapshot) { await runSnapshot(target, args); return; }
   if (args.deep) await runDeep(target, args);
   else await runSingle(target, args);
 }
