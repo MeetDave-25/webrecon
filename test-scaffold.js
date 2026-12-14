@@ -4,8 +4,9 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { generateScaffold } = require('./scaffold');
-const { diffReports, renderDiff } = require('./diff');
+const { diffReports, renderDiff, renderDiffMarkdown } = require('./diff');
 
 let failed = 0;
 const ok = (c, m) => { if (!c) { console.error('FAIL:', m); failed++; } else console.log('ok  -', m); };
@@ -76,9 +77,41 @@ function testDiff() {
   const same = diffReports(base, base);
   ok(!same.hasChanges, 'identical reports show no changes');
   ok(/No changes/.test(renderDiff(same, false)), 'renders the no-change message');
+
+  const md = renderDiffMarkdown(ch);
+  ok(/## webrecon change-watch/.test(md) && /### Technology/.test(md) && /New exposures/.test(md), 'renders issue-ready markdown');
+}
+
+function testCiHelper() {
+  console.log('\n== ci-diff helper (GitHub Action) ==');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wr-ci-'));
+  const base = { target: 'https://acme.com/', analyzedAt: 't1', tech: [{ name: 'nginx', version: '1.0' }], security: { grade: 'A', score: 95 } };
+  const now = { target: 'https://acme.com/', analyzedAt: 't2', tech: [{ name: 'nginx', version: '1.2' }], security: { grade: 'A', score: 95 } };
+  const basePath = path.join(dir, 'baseline.json'), newPath = path.join(dir, 'new.json'), mdPath = path.join(dir, 'diff.md');
+  fs.writeFileSync(newPath, JSON.stringify(now));
+  const ci = path.join(__dirname, 'ci-diff.js');
+
+  // First run: no baseline yet.
+  const outFile1 = path.join(dir, 'out1');
+  fs.writeFileSync(outFile1, '');
+  execFileSync('node', [ci, basePath, newPath, mdPath], { env: { ...process.env, GITHUB_OUTPUT: outFile1 } });
+  const o1 = fs.readFileSync(outFile1, 'utf8');
+  ok(/first_run=true/.test(o1) && /changed=false/.test(o1), 'first run reports first_run=true, changed=false');
+
+  // Now with a baseline that differs.
+  fs.writeFileSync(basePath, JSON.stringify(base));
+  const outFile2 = path.join(dir, 'out2');
+  fs.writeFileSync(outFile2, '');
+  execFileSync('node', [ci, basePath, newPath, mdPath], { env: { ...process.env, GITHUB_OUTPUT: outFile2 } });
+  const o2 = fs.readFileSync(outFile2, 'utf8');
+  ok(/first_run=false/.test(o2) && /changed=true/.test(o2), 'detects change vs baseline, sets changed=true');
+  ok(fs.existsSync(mdPath) && /change-watch/.test(fs.readFileSync(mdPath, 'utf8')), 'writes issue-ready diff.md');
+
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 testScaffold();
 testDiff();
+testCiHelper();
 console.log(`\n${failed === 0 ? 'ALL PASSED' : failed + ' FAILED'}`);
 process.exit(failed ? 1 : 0);

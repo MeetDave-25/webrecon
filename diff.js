@@ -115,4 +115,36 @@ function renderDiff(ch, color) {
   return L.join('\n');
 }
 
-module.exports = { diffReports, renderDiff, setDiff };
+function renderDiffMarkdown(ch) {
+  const L = [];
+  L.push(`## webrecon change-watch — ${ch.target}`);
+  L.push(`\n_Baseline \`${ch.from || '?'}\` → scan \`${ch.to || '?'}\`_`);
+  if (!ch.hasChanges) { L.push(`\n✅ **No changes detected.**`); return L.join('\n'); }
+
+  if (ch.security) L.push(`\n### Security\n- Grade **${ch.security.gradeFrom} → ${ch.security.gradeTo}** (score ${ch.security.scoreFrom} → ${ch.security.scoreTo})`);
+  if (ch.tech) {
+    L.push(`\n### Technology`);
+    ch.tech.added.forEach((t) => L.push(`- ➕ ${t}`));
+    ch.tech.removed.forEach((t) => L.push(`- ➖ ${t}`));
+    ch.tech.versionChanged.forEach((t) => L.push(`- 🔁 ${t.name} \`${t.from || '?'}\` → \`${t.to || '?'}\``));
+  }
+  if (ch.tls) {
+    L.push(`\n### TLS certificate`);
+    if (ch.tls.issuer) L.push(`- 🔁 issuer ${ch.tls.issuer.from} → ${ch.tls.issuer.to}`);
+    if (ch.tls.validTo) L.push(`- 🔁 expiry ${ch.tls.validTo.from} → ${ch.tls.validTo.to}`);
+    if (ch.tls.san) { ch.tls.san.added.forEach((s) => L.push(`- ➕ SAN ${s}`)); ch.tls.san.removed.forEach((s) => L.push(`- ➖ SAN ${s}`)); }
+  }
+  if (ch.subdomains) { L.push(`\n### Subdomains`); ch.subdomains.added.forEach((s) => L.push(`- ➕ ${s}`)); ch.subdomains.removed.forEach((s) => L.push(`- ➖ ${s}`)); }
+  if (ch.endpoints) { L.push(`\n### Endpoints`); ch.endpoints.added.forEach((e) => L.push(`- ➕ \`${e}\``)); ch.endpoints.removed.forEach((e) => L.push(`- ➖ \`${e}\``)); }
+  if (ch.headers) {
+    L.push(`\n### Response headers`);
+    ch.headers.added.forEach((h) => L.push(`- ➕ \`${h}\``));
+    ch.headers.removed.forEach((h) => L.push(`- ➖ \`${h}\``));
+    ch.headers.changed.forEach((h) => L.push(`- 🔁 \`${h.name}\`: ${String(h.from).slice(0, 60)} → ${String(h.to).slice(0, 60)}`));
+  }
+  if (ch.newExposures) { L.push(`\n### ⚠️ New exposures`); ch.newExposures.forEach((p) => L.push(`- 🔴 \`${p}\``)); }
+  L.push(`\n---\n_webrecon — made by Meet Dave (https://meetdave.tech)_`);
+  return L.join('\n');
+}
+
+module.exports = { diffReports, renderDiff, renderDiffMarkdown, setDiff };

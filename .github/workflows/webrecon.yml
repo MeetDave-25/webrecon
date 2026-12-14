@@ -1,0 +1,84 @@
+name: webrecon change-watch
+
+# Scheduled passive recon of a site you own. Each run scans the target, diffs it
+# against a committed baseline, and — when something changed — opens or comments
+# on a tracking issue. The baseline is then updated so the next run compares
+# against the latest state.
+#
+# Setup:
+#   1. Add a repository variable WEBRECON_TARGET = https://your-site.com
+#      (Settings → Secrets and variables → Actions → Variables), or trigger the
+#      workflow manually and pass a target.
+#   2. That's it. The first run records a baseline (no issue); later runs report
+#      changes. Only run this against sites you own or are authorised to assess.
+
+on:
+  schedule:
+    - cron: '23 4 * * *'   # daily (UTC); change to taste
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'URL to scan (overrides the WEBRECON_TARGET variable)'
+        required: false
+
+permissions:
+  contents: write   # to commit the updated baseline
+  issues: write     # to open/comment the change report
+
+concurrency:
+  group: webrecon-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Resolve target
+        id: t
+        run: |
+          TARGET="${{ github.event.inputs.target }}"
+          [ -z "$TARGET" ] && TARGET="${{ vars.WEBRECON_TARGET }}"
+          if [ -z "$TARGET" ]; then
+            echo "::error::No target. Set repo variable WEBRECON_TARGET or run with an input."
+            exit 1
+          fi
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+
+      - name: Scan (passive)
+        run: node index.js "${{ steps.t.outputs.target }}" --deep --subdomains --json new.json --no-color
+
+      - name: Diff vs baseline
+        id: d
+        run: |
+          mkdir -p .webrecon
+          node ci-diff.js .webrecon/baseline.json new.json diff.md
+
+      - name: Report changes
+        if: steps.d.outputs.changed == 'true' && steps.d.outputs.first_run == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ steps.t.outputs.target }}
+        run: |
+          gh label create webrecon --color 5319e7 --description "webrecon change-watch" --force || true
+          ISSUE=$(gh issue list --state open --label webrecon --json number --jq '.[0].number // empty')
+          if [ -n "$ISSUE" ]; then
+            gh issue comment "$ISSUE" --body-file diff.md
+          else
+            gh issue create --title "webrecon: changes detected on $TARGET" --label webrecon --body-file diff.md
+          fi
+
+      - name: Update baseline
+        if: steps.d.outputs.changed == 'true' || steps.d.outputs.first_run == 'true'
+        run: |
+          mv new.json .webrecon/baseline.json
+          git config user.name "webrecon-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .webrecon/baseline.json
+          git commit -m "webrecon: update baseline [skip ci]" || { echo "no baseline change"; exit 0; }
+          git push

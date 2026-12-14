@@ -77,6 +77,13 @@ subdomains, TLS cert (issuer/expiry/SANs), security grade, headers, and new
 exposures. Save a baseline with `--json baseline.json`, then diff against it on a
 schedule (cron / CI) to monitor your own sites for drift.
 
+**GitHub Action** — a drop-in [`.github/workflows/webrecon.yml`](.github/workflows/webrecon.yml)
+runs change-watch on a schedule and **opens/comments a GitHub issue when your
+site changes**. Set a repo variable `WEBRECON_TARGET=https://your-site.com`
+(Settings → Secrets and variables → Actions → Variables) and it's live: the first
+run records a baseline (`.webrecon/baseline.json`), later runs report diffs.
+Own-site / authorised use only.
+
 **Exposure check** (`--check-exposure`, off by default) — probes a small, fixed
 set of commonly-misconfigured sensitive paths (`/.git/config`, `/.env`,
 `/.DS_Store`, backup files, …) and reports any that are publicly served. This is
